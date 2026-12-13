@@ -16,6 +16,34 @@ const accounts = {
 };
 const data = { model: { id: "gpt-6.3-astra" } };
 const cache = { names: Object.keys(accounts), accounts, active: "account3" };
+test("panel switches control status contents and colors", () => {
+  const prefs = {
+    statusColor: false,
+    statusShort: false,
+    statusRaw: false,
+    statusAccount: false,
+    statusContext: true,
+    statusProject: true,
+  };
+  const val = render(
+    {
+      ...data,
+      context_window: { used_percentage: 34 },
+      workspace: { current_dir: "demo" },
+    },
+    { ...cache, prefs },
+    140,
+    now,
+    true,
+  );
+  assert.match(val, /demo \/ Контекст 34%/);
+  assert.match(val, /Всего  7д 53.3%/);
+  assert.doesNotMatch(val, /5ч|№3|\(|\x1b/);
+  assert.equal(
+    render(data, { ...cache, prefs: { status: false } }, 140, now, true),
+    "",
+  );
+});
 test("count only accounts offering a given time window", () => {
   const out = render(data, cache, 100, now, false);
   assert.match(out, /№3 +5ч — · 7д 10%/);

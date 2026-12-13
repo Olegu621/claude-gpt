@@ -6,16 +6,18 @@ from pathlib import Path
 
 def main():
     event = json.load(sys.stdin)
-    if (
-        event.get("hook_event_name") != "UserPromptExpansion"
-        or event.get("command_name") != "login"
-    ):
+    if event.get("hook_event_name") != "UserPromptExpansion" or event.get(
+        "command_name"
+    ) not in ("login", "settings"):
         print("{}")
         return
     root = Path(__file__).resolve().parent
-    script = root / "enroll.pyw"
+    panel = event["command_name"] == "settings"
+    script = root / ("panel.py" if panel else "enroll.pyw")
     pythonw = Path(sys.executable).with_name("pythonw.exe")
     message = "Вход в ChatGPT открыт в отдельном окне. Подтвердите код на сайте OpenAI."
+    if panel:
+        message = "Настройки Claude GPT открыты в отдельном окне."
     try:
         if not script.is_file():
             raise FileNotFoundError()
@@ -30,7 +32,8 @@ def main():
             | subprocess.CREATE_NEW_PROCESS_GROUP,
         )
     except OSError:
-        message = "Не удалось открыть окно. Запустите claude-gpt-login в PowerShell."
+        command = "claude-gpt-settings" if panel else "claude-gpt-login"
+        message = f"Не удалось открыть окно. Запустите {command} в PowerShell."
     print(json.dumps({"continue": False, "stopReason": message}))
 
 

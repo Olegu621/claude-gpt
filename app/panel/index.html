@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Claude GPT · Настройки</title>
+    <link rel="stylesheet" href="/panel.css" />
+    <script defer src="/panel.js"></script>
+  </head>
+  <body>
+    <aside>
+      <div class="brand">
+        <b>›_</b>
+        <div>Claude GPT<small>Панель настроек</small></div>
+      </div>
+      <div class="search">
+        <span>⌕</span
+        ><input
+          aria-label="Поиск"
+          id="search"
+          placeholder="Поиск настроек"
+          autocomplete="off"
+        /><kbd>Ctrl K</kbd>
+      </div>
+      <nav id="nav"></nav>
+      <div id="active"></div>
+    </aside>
+    <main>
+      <header>
+        <button
+          id="focus"
+          title="Боковая панель · Ctrl + Shift + \"
+          aria-label="Боковая панель"
+        >
+          ◧</button
+        ><span id="crumb"></span><span class="space"></span
+        ><button id="undo">↶ Вернуть</button
+        ><button id="pin" title="Закрепить раздел">☆</button>
+      </header>
+      <article id="scroll"><div id="page"></div></article>
+      <footer>
+        <span id="dirty"></span><span class="space"></span
+        ><button id="cancel">Отменить</button
+        ><button id="save" class="primary">Сохранить</button>
+      </footer>
+    </main>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="dialog">
+      <form method="dialog">
+        <h2 id="dlgTitle"></h2>
+        <p id="dlgBody"></p>
+        <div id="dlgExtra"></div>
+        <div class="line">
+          <button value="cancel">Отмена</button
+          ><button id="accept" class="primary" value="yes">Применить</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

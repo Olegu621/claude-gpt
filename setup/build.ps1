@@ -33,6 +33,8 @@ try {
       'app/chatgpt/auth_rotator.py','app/claude-gpt-dev/quota_refresh.py','app/claude-gpt-dev/status.cjs',
       'app/claude_gpt_quota.py','app/config.yaml','app/doctor.py','app/enroll.pyw','app/ensure_proxy.py','app/image_paste.py',
       'app/gpt-commands/.claude/skills/login/SKILL.md','app/gpt-commands/.claude/skills/persistent/SKILL.md',
+      'app/gpt-commands/.claude/skills/settings/SKILL.md','bin/claude-gpt-settings.cmd',
+      'app/panel.py','app/panel_fields.py','app/panel/index.html','app/panel/panel.css','app/panel/panel.js','app/panel/codex.json',
       'app/gpt_cache_optimizer.py','app/gpt_status.py','app/login_hook.py','app/proxy_runner.py',
       'app/start-litellm.ps1','bin/claude-bat.bat','bin/claude-gpt-login.cmd','bin/claude-gpt.cmd'
     )

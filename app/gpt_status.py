@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
 import re
 import sys
 import time
+from pathlib import Path
 
 ROOT = Path.home() / ".config" / "litellm"
 CONTINUE = "[persistent:continue:{tag}]"
@@ -71,6 +71,30 @@ def hook(event: dict) -> dict:
     elif enabled:
         context = GUIDANCE.format(continuation=continuation)
     else:
+        context = ""
+    if words and not words[0].startswith("/"):
+        prefs = record(ROOT / "panel-prefs.json")
+        notes = []
+        if prefs.get("verbosity") in ("low", "medium", "high"):
+            notes.append(f"Answer detail: {prefs['verbosity']}.")
+        if prefs.get("personality") in ("friendly", "pragmatic", "mentor", "formal"):
+            notes.append(f"Tone: {prefs['personality']}.")
+        for key, text in (
+            ("progress", "Give progress updates during longer tasks."),
+            ("tests", "Verify your changes with relevant tests."),
+            ("sources", "Link sources for verifiable factual claims."),
+            ("summary", "End with a short summary."),
+        ):
+            if prefs.get(key) is True:
+                notes.append(text)
+        if isinstance(prefs.get("instructions"), str):
+            notes.append(prefs["instructions"][:6000])
+        if notes:
+            context += (
+                "\nUser preferences for this request, subject to explicit user instructions:\n"
+                + "\n".join(notes)
+            )
+    if not context:
         return {}
     return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": context}}
 

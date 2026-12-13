@@ -1,15 +1,22 @@
 """Install into a fresh user profile. Keep the Git checkout free of runtime files."""
 
 import json
+import os
 import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import venv
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent
-COMMANDS = ("claude-gpt.cmd", "claude-gpt-login.cmd", "claude-bat.bat")
+COMMANDS = (
+    "claude-gpt.cmd",
+    "claude-gpt-login.cmd",
+    "claude-gpt-settings.cmd",
+    "claude-bat.bat",
+)
 
 
 def make_profile(root, key):
@@ -25,7 +32,8 @@ def make_profile(root, key):
 
     profile["hooks"] = {
         "UserPromptExpansion": [
-            {"matcher": "^login$", "hooks": [command("login_hook.py")]}
+            {"matcher": "^login$", "hooks": [command("login_hook.py")]},
+            {"matcher": "^settings$", "hooks": [command("login_hook.py")]},
         ],
         **{
             event: [{"hooks": [command("gpt_status.py", " --hook")]}]
@@ -33,6 +41,21 @@ def make_profile(root, key):
         },
     }
     return profile
+
+
+def enable_panel(root, profile):
+    data = json.loads(profile.read_bytes())
+    entries = data.setdefault("hooks", {}).setdefault("UserPromptExpansion", [])
+    entry = make_profile(root, "")["hooks"]["UserPromptExpansion"][1]
+    if entry in entries:
+        return
+    entries.append(entry)
+    with tempfile.NamedTemporaryFile(
+        "w", dir=profile.parent, encoding="utf-8", delete=False
+    ) as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(f.name, profile)
 
 
 def install(home):
@@ -77,14 +100,21 @@ def install(home):
     )
     marker.touch()
     for source in (SOURCE / "app").rglob("*"):
-        if not source.is_file() or source.suffix not in {
-            ".py",
-            ".pyw",
-            ".cjs",
-            ".ps1",
-            ".yaml",
-            ".md",
-        }:
+        if not source.is_file() or (
+            source != SOURCE / "app/panel/codex.json"
+            and source.suffix
+            not in {
+                ".html",
+                ".css",
+                ".js",
+                ".py",
+                ".pyw",
+                ".cjs",
+                ".ps1",
+                ".yaml",
+                ".md",
+            }
+        ):
             continue
         dest = root / source.relative_to(SOURCE / "app")
         if dest.name == "config.yaml" and dest.exists():
@@ -101,7 +131,9 @@ def install(home):
             f"LITELLM_MASTER_KEY={key}\nLITELLM_HTTP2=False\nAIOHTTP_KEEPALIVE_TIMEOUT=0\n",
             encoding="utf-8",
         )
-    if not profile.exists():
+    if profile.exists():
+        enable_panel(root, profile)
+    else:
         lines = env.read_text(encoding="utf-8").splitlines()
         key = next(
             line.split("=", 1)[1]

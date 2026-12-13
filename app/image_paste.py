@@ -5,12 +5,13 @@ console with a picture available. Clipboard bitmaps stay with Claude Code.
 """
 
 import ctypes as ct
-from ctypes import wintypes as wt
+import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
+from ctypes import wintypes as wt
+from pathlib import Path
 
 kernel = ct.WinDLL("kernel32", use_last_error=True)
 user = ct.WinDLL("user32", use_last_error=True)
@@ -214,6 +215,12 @@ def launch():
         return
     if os.environ.get("CLAUDE_GPT_PASTE", "1") == "0":
         return
+    try:
+        prefs = json.loads(Path(__file__).with_name("panel-prefs.json").read_bytes())
+        if isinstance(prefs, dict) and prefs.get("paste") is False:
+            return
+    except (OSError, ValueError):
+        pass
     baseline = console_pids()
     if not baseline:
         return

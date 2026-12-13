@@ -20,6 +20,8 @@ auth.json*
 account*.json
 state.json
 settings.gpt.json
+panel-prefs.json
+panel-undo.json
 provider.json
 codex-limits.json
 enroll-status.txt

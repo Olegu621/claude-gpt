@@ -1,0 +1,167 @@
+import importlib.util
+import json
+import tempfile
+import threading
+import tomllib
+import unittest
+from http.client import HTTPConnection
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def module(name):
+    spec = importlib.util.spec_from_file_location("fixture", ROOT / name)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class PanelTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = t = Path(temp.name)
+        self.install = module("install.py")
+        self.p = p = module("app/panel.py")
+        p.ROOT = t
+        p.PROFILE = t / "profile.json"
+        p.PREFS = t / "panel-prefs.json"
+        p.BACKUP = t / "undo.json"
+        p.ACCOUNTS = t / "accounts"
+        p.ACCOUNTS.mkdir()
+        (p.ACCOUNTS / "account3.json").write_text("not a valid auth file")
+        p.write(p.ACCOUNTS / "state.json", {"active": "account3"})
+        p.transfer = list
+        self.original = self.install.make_profile(t, "private-test-marker")
+        self.original["plugins"] = {"custom": True}
+        p.write(p.PROFILE, self.original)
+
+    def test_merge_idempotent(self):
+        data = self.original
+        hooks = data["hooks"]["UserPromptExpansion"]
+        self.assertEqual(hooks.pop()["matcher"], "^settings$")
+        self.p.write(self.p.PROFILE, data)
+        for _ in range(2):
+            self.install.enable_panel(self.root, self.p.PROFILE)
+        actual = self.p.read(self.p.PROFILE)
+        self.assertEqual(
+            actual["hooks"]["UserPromptExpansion"].pop()["matcher"], "^settings$"
+        )
+        self.assertEqual(actual, data)
+
+    def test_roundtrip(self):
+        p = self.p
+        first = p.action({"op": "init"})
+        self.assertNotIn("private-test-marker", json.dumps(first))
+        self.assertTrue(first["accounts"][0]["active"])
+        changes = {
+            "ui.status": False,
+            "model": "gpt-6.2-sol",
+            "effortLevel": "medium",
+            "env.ANTHROPIC_DEFAULT_OPUS_MODEL": "gpt-6.2-sol",
+            "permissions.blockWritesOutsideWorkingDirectories": True,
+            "disableAutoMode": True,
+        }
+        p.save(changes, first["revision"])
+        self.assertNotIn("private-test-marker", p.BACKUP.read_text())
+        d = p.read(p.PROFILE)
+        self.assertTrue(d["permissions"]["blockWritesOutsideWorkingDirectories"])
+        self.assertEqual(d["modelSettings"][d["model"]]["effortLevel"], "medium")
+        self.assertEqual(d["env"]["ANTHROPIC_MODEL"], d["model"])
+        self.assertEqual(d["hooks"], self.original["hooks"])
+        self.assertEqual(d["plugins"], self.original["plugins"])
+        self.assertEqual(d["env"]["ANTHROPIC_API_KEY"], "private-test-marker")
+        self.assertEqual(d["disableAutoMode"], "disable")
+        self.assertFalse(p.state()["values"]["ui.status"])
+        with self.assertRaises(ValueError):
+            p.save(changes, first["revision"])
+        p.save(None, p.revision(), True)
+        self.assertEqual(p.read(p.PROFILE), self.original)
+        self.assertEqual(p.read(p.PREFS), {})
+
+    def test_invalid_input_is_atomic(self):
+        p = self.p
+        for changes in (
+            {"ui.warning": 1},
+            {"env.ANTHROPIC_API_KEY": "bad"},
+            {"env.CLAUDE_CODE_MAX_CONTEXT_TOKENS": 8192},
+            {"ui.bookmarks": ["file:///local"]},
+            {"ui.projects": ["https://bad"]},
+            {"ui.paste": 0},
+            {"permissions.defaultMode": "bypassPermissions"},
+        ):
+            with self.assertRaises(ValueError):
+                p.save(changes, p.revision())
+            self.assertEqual(p.read(p.PROFILE), self.original)
+            self.assertFalse(p.PREFS.exists())
+
+    def test_preferences_hook(self):
+        h = module("app/gpt_status.py")
+        h.ROOT = self.root
+        ev = {
+            "session_id": "test",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "help",
+        }
+        self.assertEqual(h.hook(ev), {})
+        self.p.write(
+            self.p.PREFS,
+            {
+                "personality": "mentor",
+                "tests": True,
+                "instructions": "in Russian",
+                "bookmarks": ["private-test-marker"],
+            },
+        )
+        msg = h.hook(ev)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("mentor", msg)
+        self.assertIn("in Russian", msg)
+        self.assertIn("tests", msg)
+        self.assertNotIn("private-test-marker", msg)
+        self.assertEqual(h.hook(dict(ev, prompt="/settings")), {})
+
+    def test_codex_editor(self):
+        p = self.p
+        items = {
+            "tui.vim_mode_default": True,
+            "model_reasoning_effort": "medium",
+            "model_context_window": 250000,
+            "desktop": {"demo.key": ["Тест", 12]},
+            "tui.status_line": ["project-root", "weekly-limit"],
+        }
+        self.assertEqual(tomllib.loads(p.as_toml(items))["desktop"], items["desktop"])
+        self.assertEqual(len({k.split(".")[0] for k in p.CODEX}), 106)
+        changes = p.action({"op": "convert", "items": items})["changes"]
+        self.assertEqual(changes["editorMode"], "vim")
+        self.assertTrue(changes["ui.statusProject"])
+        self.assertFalse(changes["ui.statusShort"])
+        self.assertEqual(changes["effortLevel"], "medium")
+        self.assertNotIn("desktop", changes)
+        with self.assertRaises(ValueError):
+            p.as_toml({"model_context_window": True})
+
+    def test_local_session(self):
+        p = self.p
+        with p.ThreadingHTTPServer(("127.0.0.1", 0), p.Handler) as s:
+            s.host = "127.0.0.1:" + str(s.server_port)
+            threading.Thread(target=s.serve_forever, daemon=True).start()
+            try:
+                for token, origin, expected in [
+                    (p.TOKEN, "https://example.com", 403),
+                    ("wrong", "http://" + s.host, 403),
+                    (p.TOKEN, "http://" + s.host, 200),
+                ]:
+                    c = HTTPConnection(s.host, timeout=2)
+                    c.request(
+                        "POST",
+                        "/api",
+                        '{"op":"init"}',
+                        {"X-Panel": token, "Origin": origin},
+                    )
+                    res = c.getresponse()
+                    self.assertEqual(res.status, expected)
+                    self.assertNotIn(b"private-test-marker", res.read())
+                    c.close()
+            finally:
+                s.shutdown()

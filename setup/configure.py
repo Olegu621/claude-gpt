@@ -23,6 +23,8 @@ def configure(model, effort, existing):
         raise ValueError("Unrecognized profile")
     if model != "keep":
         data["env"]["ANTHROPIC_MODEL"] = model
+        if "model" in data:
+            data["model"] = model
     if effort != "keep":
         data["effortLevel"] = effort
         chosen = data["env"]["ANTHROPIC_MODEL"]

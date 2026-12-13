@@ -25,19 +25,32 @@ function refresh() {
   } catch {}
 }
 function render(data, cache, width, now, color) {
+  const prefs = cache.prefs || {};
+  if (prefs.status === false) return "";
+  color = color && prefs.statusColor !== false;
   const max = Math.min(800, Math.max(16, width - 4));
   const size = (s) => s.replace(/\x1b\[\d+m/g, "").length;
   const ink = (n, s) => (color ? "\x1b[" + n + "m" + s + "\x1b[0m" : s);
   const clean = (s) =>
     String(s || "")
-      .replace(/[^a-zA-Z0-9._+ -]/g, "")
+      .replace(/[^\p{L}\p{N}._+ -]/gu, "")
       .trim()
       .slice(0, 40);
   const model = clean(data.model?.id || data.model?.display_name).replace(
     /^gpt-6\.3-astra$/i,
     "GPT-6.3 Astra",
   );
-  const title = [model, clean(data.effort?.level || data.effort_level)]
+  const used = data.context_window?.used_percentage;
+  const title = [
+    prefs.statusModel !== false && model,
+    prefs.statusEffort !== false &&
+      clean(data.effort?.level || data.effort_level),
+    prefs.statusProject &&
+      clean(path.basename(data.workspace?.current_dir || data.cwd || "")),
+    prefs.statusContext &&
+      Number.isFinite(used) &&
+      "Контекст " + Math.round(used) + "%",
+  ]
     .filter(Boolean)
     .join(" / ");
   const { active, names, accounts, live } = cache;
@@ -73,7 +86,11 @@ function render(data, cache, width, now, color) {
   const badge = active ? "№" + active.slice(7) : "№?";
   const val = (num) =>
     num > 0 && num < 1 ? "<1" : String(Math.round(num * 10) / 10);
-  const pct = (n) => ink(n <= 10 ? 91 : n <= 25 ? 93 : 92, val(n) + "%");
+  const pct = (n) =>
+    ink(
+      n <= (prefs.critical ?? 10) ? 91 : n <= (prefs.warning ?? 25) ? 93 : 92,
+      val(n) + "%",
+    );
   const current = [],
     total = [],
     small = [];
@@ -81,6 +98,7 @@ function render(data, cache, width, now, color) {
     [300, "5ч"],
     [10080, "7д"],
   ]) {
+    if (prefs[m === 300 ? "statusShort" : "statusWeek"] === false) continue;
     const left = stats[active]?.[m]?.left;
     const values = Object.values(stats)
       .map((x) => x[m]?.left)
@@ -90,7 +108,11 @@ function render(data, cache, width, now, color) {
     const sum = values.reduce((a, b) => a + b, 0);
     const part = label + " " + pct(sum / values.length);
     small.push(part);
-    total.push(part + " (" + val(sum) + "/" + values.length * 100 + ")");
+    total.push(
+      prefs.statusRaw === false
+        ? part
+        : part + " (" + val(sum) + "/" + values.length * 100 + ")",
+    );
   }
   const warn = ink(
     93,
@@ -114,7 +136,25 @@ function render(data, cache, width, now, color) {
     "Всего " + (small.join(" · ") || "—") + (size(warn) ? " " + warn : "");
   const line = (left, right) =>
     left + " ".repeat(Math.max(2, max - size(left) - size(right))) + right;
-  const name = ink(96, title);
+  const name = title ? ink(96, title) : "";
+  if (prefs.statusShort === false && prefs.statusWeek === false)
+    return [name, prefs.statusAccount !== false && badge]
+      .filter(Boolean)
+      .join("  ");
+  if (prefs.statusAccount === false || prefs.statusTotals === false) {
+    const right =
+      prefs.statusAccount !== false
+        ? one
+        : prefs.statusTotals !== false
+          ? size(both) <= max
+            ? both
+            : compact
+          : "";
+    if (!name || !right) return name || right;
+    return size(name) + size(right) + 2 <= max
+      ? line(name, right)
+      : name + "\n" + right;
+  }
   const pair = one + "    " + both;
   if (size(pair) + size(name) + 2 <= max) return line(name, pair);
   const head = size(name) + size(one) + 2 <= max ? line(name, one) : one;
@@ -140,16 +180,19 @@ if (require.main === module) {
   const snapshot = read(path.join(__dirname, "account-limits.json"));
   const accounts = snapshot.accounts || {};
   const live = read(path.join(__dirname, "codex-limits.json"));
+  const prefs = read(path.join(root, "panel-prefs.json"));
   if (
-    !(snapshot.checked > now - 120) ||
-    (snapshot.checked < now - 10 && names.some((id) => !accounts[id]))
+    prefs.refresh !== false &&
+    prefs.status !== false &&
+    (!(snapshot.checked > now - (prefs.interval ?? 120)) ||
+      (snapshot.checked < now - 10 && names.some((id) => !accounts[id])))
   )
     refresh();
   const columns = Number.parseInt(process.env.COLUMNS, 10) || 80;
   process.stdout.write(
     render(
       data,
-      { active, names, accounts, live },
+      { active, names, accounts, live, prefs },
       columns,
       now,
       !process.env.NO_COLOR,
