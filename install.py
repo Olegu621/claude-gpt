@@ -2,6 +2,7 @@
 
 import json
 import os
+import runpy
 import secrets
 import shutil
 import subprocess
@@ -24,7 +25,11 @@ def make_profile(root, key):
     profile["env"]["ANTHROPIC_API_KEY"] = key
     py = (root / ".venv/Scripts/python.exe").as_posix()
     status = (root / "claude-gpt-dev/status.cjs").as_posix()
-    profile["statusLine"] = dict(type="command", command=f'node "{status}"', padding=0)
+    profile["statusLine"] = {
+        "type": "command",
+        "command": f'node "{status}"',
+        "padding": 0,
+    }
 
     def command(script, args=""):
         cmd = f'"{py}" -I "{(root / script).as_posix()}"{args}'
@@ -47,9 +52,18 @@ def enable_panel(root, profile):
     data = json.loads(profile.read_bytes())
     entries = data.setdefault("hooks", {}).setdefault("UserPromptExpansion", [])
     entry = make_profile(root, "")["hooks"]["UserPromptExpansion"][1]
-    if entry in entries:
+    migrate_max = data.get("effortLevel") == "max" and not data.get("env", {}).get(
+        "CLAUDE_CODE_EFFORT_LEVEL"
+    )
+    if entry in entries and not migrate_max:
         return
-    entries.append(entry)
+    if entry not in entries:
+        entries.append(entry)
+    if migrate_max:
+        model = data.get("model") or data["env"]["ANTHROPIC_MODEL"]
+        runpy.run_path(str(SOURCE / "app/panel_fields.py"))["set_effort"](
+            data, model, "max"
+        )
     with tempfile.NamedTemporaryFile(
         "w", dir=profile.parent, encoding="utf-8", delete=False
     ) as f:

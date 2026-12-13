@@ -14,6 +14,8 @@ let codexDraft = {},
   codexQuery = "",
   codexGroup = "model",
   onlyDraft = false;
+const invalidDraft = new Map();
+let exportedDraft = "{}";
 const icons = {
   model: "M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10",
   routing: "M3 5h4v4H3z M17 3h4v4h-4z M17 17h4v4h-4z M7 7h5v12h5 M12 7V5h5",
@@ -682,6 +684,7 @@ function native() {
     display();
   };
   const exp = btn("Скачать TOML", async () => {
+    const snapshot = JSON.stringify(codexDraft);
     const { content } = await api("toml", { items: codexDraft });
     const a = el("a");
     a.href = URL.createObjectURL(
@@ -689,6 +692,7 @@ function native() {
     );
     a.download = "codex-settings.toml";
     a.click();
+    exportedDraft = snapshot;
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     say("Экспортирован отдельный файл TOML.");
   });
@@ -703,19 +707,21 @@ function native() {
   const box = el("div", "card");
   page.append(box);
   function count() {
+    const invalid = invalidDraft.size;
+    const n = Object.keys(codexDraft).length;
     filter.textContent =
       (onlyDraft ? "Показать все" : "Выбрано") +
       " · " +
-      Object.keys(codexDraft).length;
-    convert.disabled = exp.disabled =
-      !Object.keys(codexDraft).length || box.querySelector(":invalid") !== null;
+      (n + invalid) +
+      (invalid ? " · Ошибок " + invalid : "");
+    convert.disabled = exp.disabled = !n || invalid > 0;
   }
   function display() {
     box.replaceChildren();
     for (const [key, kind] of Object.entries(config.codex)) {
       if (
         onlyDraft
-          ? !Object.hasOwn(codexDraft, key)
+          ? !Object.hasOwn(codexDraft, key) && !invalidDraft.has(key)
           : codexQuery
             ? !key.includes(codexQuery.toLowerCase())
             : codexGroup !== "all" && nativeGroup(key) !== codexGroup
@@ -756,6 +762,10 @@ function native() {
         }
       }
       e.setAttribute("aria-label", key);
+      if (invalidDraft.has(key)) {
+        e.value = invalidDraft.get(key);
+        e.setCustomValidity("Проверьте значение");
+      }
       if (Object.hasOwn(codexDraft, key))
         e.value =
           kind === "json"
@@ -763,7 +773,9 @@ function native() {
             : String(codexDraft[key]);
       e.oninput = () => {
         e.setCustomValidity("");
+        invalidDraft.delete(key);
         try {
+          if (!e.validity.valid) throw new Error();
           if (!e.value) delete codexDraft[key];
           else
             codexDraft[key] =
@@ -774,8 +786,20 @@ function native() {
                   : e.type === "number"
                     ? e.valueAsNumber
                     : e.value;
+          if (
+            codexDraft[key] === null ||
+            (kind === "integer" &&
+              e.value &&
+              !Number.isSafeInteger(codexDraft[key]))
+          )
+            throw new Error();
         } catch {
-          e.setCustomValidity("Проверьте JSON");
+          e.setCustomValidity(
+            kind === "json"
+              ? "Проверьте JSON. TOML не поддерживает null."
+              : "Проверьте число",
+          );
+          invalidDraft.set(key, e.value);
           delete codexDraft[key];
         }
         count();
@@ -982,7 +1006,13 @@ document.addEventListener("keydown", (e) => {
   }
 });
 window.addEventListener("beforeunload", (e) => {
-  if (config && Object.keys(delta()).length) {
+  if (
+    config &&
+    (Object.keys(delta()).length ||
+      invalidDraft.size ||
+      (Object.keys(codexDraft).length &&
+        JSON.stringify(codexDraft) !== exportedDraft))
+  ) {
     e.preventDefault();
     e.returnValue = true;
   }

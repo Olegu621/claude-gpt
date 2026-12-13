@@ -4,6 +4,21 @@ MODELS = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra"]
 FIELDS = {}
 
 
+def set_effort(profile, model, effort):
+    """2.1.346 accepts max at runtime but silently ignores it in effortLevel."""
+    env = profile["env"]
+    if effort == "max":
+        env["CLAUDE_CODE_EFFORT_LEVEL"] = effort
+        profile.pop("effortLevel", None)
+        profile.get("modelSettings", {}).get(model, {}).pop("effortLevel", None)
+    else:
+        env.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
+        profile["effortLevel"] = effort
+        profile.setdefault("modelSettings", {}).setdefault(model, {})["effortLevel"] = (
+            effort
+        )
+
+
 def add(group, key, label, default, options=None, help=""):
     FIELDS[key] = {
         "group": group,

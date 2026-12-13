@@ -18,6 +18,32 @@ def module(name):
 
 
 class PanelTests(unittest.TestCase):
+    def test_max_effort_and_undo(self):
+        p = self.p
+        p.save({"effortLevel": "max"}, p.revision())
+        self.assertEqual(p.read(p.PROFILE)["env"]["CLAUDE_CODE_EFFORT_LEVEL"], "max")
+        self.assertNotIn("effortLevel", p.state()["inherited"])
+        self.assertEqual(p.state()["values"]["effortLevel"], "max")
+        p.save({"effortLevel": "low"}, p.revision())
+        self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", p.read(p.PROFILE)["env"])
+        self.assertEqual(p.state()["values"]["effortLevel"], "low")
+        p.save(None, p.revision(), True)
+        self.assertEqual(p.state()["values"]["effortLevel"], "max")
+
+    def test_legacy_max_migration_and_wizard(self):
+        p = self.p
+        legacy = p.read(p.PROFILE)
+        legacy["effortLevel"] = "max"
+        p.write(p.PROFILE, legacy)
+        self.install.enable_panel(self.root, p.PROFILE)
+        self.assertEqual(p.read(p.PROFILE)["env"]["CLAUDE_CODE_EFFORT_LEVEL"], "max")
+        wizard = module("setup/configure.py")
+        wizard.PROFILE = p.PROFILE
+        wizard.configure("keep", "high", True)
+        self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", p.read(p.PROFILE)["env"])
+        wizard.configure("keep", "max", True)
+        self.assertEqual(p.read(p.PROFILE)["env"]["CLAUDE_CODE_EFFORT_LEVEL"], "max")
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

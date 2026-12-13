@@ -98,7 +98,7 @@
      <TextBlock Text="МАСТЕР НАСТРОЙКИ" Foreground="#92BDAE" FontWeight="SemiBold" FontSize="11" Margin="1,62,0,23"/>
      <StackPanel Name="Steps"/>
     </StackPanel>
-    <TextBlock Text="WINDOWS   /   x64          v1.1.0" Foreground="#CCF0DF" FontSize="12" Margin="30,0,0,24" VerticalAlignment="Bottom"/>
+    <TextBlock Text="WINDOWS   /   x64          v1.1.1" Foreground="#CCF0DF" FontSize="12" Margin="30,0,0,24" VerticalAlignment="Bottom"/>
    </Grid>
    <Grid Grid.Column="1" Margin="41,35,41,26">
     <Grid.RowDefinitions>

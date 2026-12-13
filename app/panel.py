@@ -24,7 +24,8 @@ PROFILE = Path.home() / ".claude/settings.gpt.json"
 PREFS = ROOT / "panel-prefs.json"
 BACKUP = ROOT / "panel-undo.json"
 ACCOUNTS = ROOT / "chatgpt/accounts"
-FIELDS = runpy.run_path(str(ROOT / "panel_fields.py"))["FIELDS"]
+schema = runpy.run_path(str(ROOT / "panel_fields.py"))
+FIELDS = schema["FIELDS"]
 CODEX = json.loads((ASSETS / "codex.json").read_bytes())
 DISABLE = {"disableAutoMode", "disableDeepLinkRegistration"}
 TOKEN = secrets.token_urlsafe(32)
@@ -109,6 +110,10 @@ def values(profile, prefs):
             v = profile.get("permissions", {}).get(k.split(".")[1], d)
         elif k == "model":
             v = profile.get(k) or profile.get("env", {}).get("ANTHROPIC_MODEL", d)
+        elif k == "effortLevel":
+            v = profile.get("env", {}).get("CLAUDE_CODE_EFFORT_LEVEL") or profile.get(
+                k, d
+            )
         else:
             v = profile.get(k, d)
         result[k] = v if validate(k, v) else d
@@ -155,9 +160,11 @@ def changes_for(profile, prefs, changes):
             profile[k] = val
     current = values(profile, prefs)
     if "model" in changes or "effortLevel" in changes:
-        profile.setdefault("modelSettings", {}).setdefault(current["model"], {})[
-            "effortLevel"
-        ] = current["effortLevel"]
+        schema["set_effort"](
+            profile,
+            current["model"],
+            changes.get("effortLevel", current["effortLevel"]),
+        )
     if current["ui.warning"] <= current["ui.critical"]:
         raise ValueError("Жёлтый порог должен быть больше красного.")
     if (
@@ -201,7 +208,7 @@ def save(changes, expected, restore=False):
                 raise ValueError("Неверная копия.")
             if path[0] == "env" and not (
                 ("env." + path[-1]) in FIELDS
-                or path[-1] == "ANTHROPIC_MODEL"
+                or path[-1] in ("ANTHROPIC_MODEL", "CLAUDE_CODE_EFFORT_LEVEL")
                 or re.fullmatch(
                     "ANTHROPIC_DEFAULT_(OPUS|SONNET|HAIKU|FABLE)_MODEL_NAME", path[-1]
                 )
@@ -430,6 +437,10 @@ def state():
         if k.startswith("ui.") or k in DISABLE or k == "permissions.defaultMode":
             continue
         if k == "model" and profile.get("env", {}).get("ANTHROPIC_MODEL"):
+            continue
+        if k == "effortLevel" and profile.get("env", {}).get(
+            "CLAUDE_CODE_EFFORT_LEVEL"
+        ):
             continue
         parts = k.split(".")
         parent = profile if len(parts) == 1 else profile.get(parts[0], {})
