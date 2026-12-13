@@ -1,0 +1,40 @@
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000",
+    "ANTHROPIC_API_KEY": "",
+    "ANTHROPIC_AUTH_TOKEN": "",
+    "ANTHROPIC_MODEL": "gpt-6.3-astra",
+    "ANTHROPIC_SMALL_FAST_MODEL": "gpt-6.1-terra",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "gpt-6.2-astra",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "gpt-6.2-sol",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "gpt-6.1-terra",
+    "ANTHROPIC_DEFAULT_FABLE_MODEL": "gpt-6.3-astra",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME": "GPT-6.2 Astra (Codex)",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME": "GPT-6.2 Sol (Codex)",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME": "GPT-6.1 Terra (Codex)",
+    "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME": "GPT-6.3 Astra (Codex)",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION": "Most capable, complex coding and professional work",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL_DESCRIPTION": "Fast default for coding and everyday work",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL_DESCRIPTION": "Efficient model for lighter and visual work",
+    "ANTHROPIC_DEFAULT_FABLE_MODEL_DESCRIPTION": "Frontier reasoning for the hardest coding and professional work",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "gpt-6.2-sol",
+    "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "128000",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "272000",
+    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "272000",
+    "MAX_THINKING_TOKENS": "32000",
+    "API_TIMEOUT_MS": "1800000",
+    "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "DISABLE_TELEMETRY": "1",
+    "DISABLE_ERROR_REPORTING": "1",
+    "DISABLE_AUTOUPDATER": "1",
+    "MCP_TIMEOUT": "60000",
+    "MCP_TOOL_TIMEOUT": "900000"
+  },
+  "effortLevel": "high",
+  "modelSettings": {
+    "gpt-6.3-astra": {
+      "effortLevel": "high"
+    }
+  }
+}

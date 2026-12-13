@@ -1,0 +1,83 @@
+# LiteLLM proxy for Claude Code on a ChatGPT/Codex subscription.
+#
+# Claude Code keeps speaking Anthropic Messages to 127.0.0.1:4000; the
+# /v1/messages bridge below converts each turn to the Responses API that the
+# Codex backend speaks. `mode: responses` selects that path.
+#
+# Model and reasoning are chosen inside Claude Code:
+#   /model    Opus/Sonnet/Haiku/Fable -> astra/sol/terra/astra-6.3
+#   /effort   low | medium | high | xhigh | max
+#
+# The ChatGPT login lives in ~/.config/litellm/chatgpt/auth.json. Run
+# claude-gpt-login once before starting the proxy. Keep that file private:
+# its refresh token is single-use and can re-mint access tokens.
+
+model_list:
+  - model_name: gpt-6.1-terra
+    litellm_params:
+      model: chatgpt/gpt-6.1-terra
+    model_info:
+      mode: responses
+      supports_reasoning: true
+      supports_vision: true
+      reasoning_effort_levels: ["low", "medium", "high", "xhigh", "max"]
+      max_input_tokens: 500000
+      max_output_tokens: 128000
+
+  - model_name: gpt-6.2-sol
+    litellm_params:
+      model: chatgpt/gpt-6.2-sol
+    model_info:
+      mode: responses
+      supports_reasoning: true
+      supports_vision: true
+      reasoning_effort_levels: ["low", "medium", "high", "xhigh", "max"]
+      max_input_tokens: 500000
+      max_output_tokens: 128000
+
+  - model_name: gpt-6.2-astra
+    litellm_params:
+      model: chatgpt/gpt-6.2-astra
+    model_info:
+      mode: responses
+      supports_reasoning: true
+      supports_vision: true
+      reasoning_effort_levels: ["low", "medium", "high", "xhigh", "max"]
+      # Astra has a smaller native window than Sol/Terra. Claude Code starts
+      # with this conservative window so a mid-session /model swap is safe.
+      max_input_tokens: 272000
+      max_output_tokens: 128000
+
+  # Fable slot in Claude Code. Codex also lists ultra/persistent efforts
+  # upstream, but Claude Code's /effort tops out at max.
+  - model_name: gpt-6.3-astra
+    litellm_params:
+      model: chatgpt/gpt-6.3-astra
+    model_info:
+      mode: responses
+      supports_reasoning: true
+      supports_vision: true
+      reasoning_effort_levels: ["low", "medium", "high", "xhigh", "max"]
+      max_input_tokens: 272000
+      max_output_tokens: 128000
+
+# A single failed upstream call should be retried, not bench the only
+# deployment into cooldown.
+router_settings:
+  disable_cooldowns: true
+  num_retries: 3
+  retry_after: 1
+  allowed_fails: 50
+  timeout: 1800
+
+litellm_settings:
+  drop_params: true
+  modify_params: true
+  # Proxy-side cache helper: stable per-session prompt_cache_key and the
+  # upstream session_id header, mirroring pi-cache-optimizer's Codex path.
+  callbacks:
+    - gpt_cache_optimizer.gpt_cache_optimizer_instance
+    - claude_gpt_quota.meter
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

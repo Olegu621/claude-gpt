@@ -1,0 +1,119 @@
+"""Install into a fresh user profile. Keep the Git checkout free of runtime files."""
+
+import json
+import secrets
+import shutil
+import subprocess
+import sys
+import venv
+from pathlib import Path
+
+SOURCE = Path(__file__).resolve().parent
+COMMANDS = ("claude-gpt.cmd", "claude-gpt-login.cmd", "claude-bat.bat")
+
+
+def make_profile(root, key):
+    profile = json.loads((SOURCE / "templates/profile.json").read_bytes())
+    profile["env"]["ANTHROPIC_API_KEY"] = key
+    py = (root / ".venv/Scripts/python.exe").as_posix()
+    status = (root / "claude-gpt-dev/status.cjs").as_posix()
+    profile["statusLine"] = dict(type="command", command=f'node "{status}"', padding=0)
+
+    def command(script, args=""):
+        cmd = f'"{py}" -I "{(root / script).as_posix()}"{args}'
+        return {"type": "command", "command": cmd, "timeout": 5}
+
+    profile["hooks"] = {
+        "UserPromptExpansion": [
+            {"matcher": "^login$", "hooks": [command("login_hook.py")]}
+        ],
+        **{
+            event: [{"hooks": [command("gpt_status.py", " --hook")]}]
+            for event in ("UserPromptSubmit", "Stop")
+        },
+    }
+    return profile
+
+
+def install(home):
+    root = home / ".config/litellm"
+    profile = home / ".claude/settings.gpt.json"
+    folder = home / ".local/bin"
+    marker = root / ".claude-gpt-managed"
+    env = root / "litellm.env"
+    if not marker.exists():
+        existing = [
+            p for p in (profile, *(folder / name for name in COMMANDS)) if p.exists()
+        ]
+        if root.exists():
+            existing.extend(p for p in root.iterdir() if p.name != ".venv")
+        if existing:
+            sys.exit(
+                "An existing installation was found. No changes made. See README.md."
+            )
+    python = root / ".venv/Scripts/python.exe"
+    if not python.is_file():
+        venv.create(root / ".venv", with_pip=True)
+    subprocess.run(
+        [
+            str(python),
+            "-I",
+            "-m",
+            "pip",
+            "install",
+            "-r",
+            str(SOURCE / "requirements.txt"),
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [
+            str(python),
+            "-I",
+            "-c",
+            "import tkinter; from litellm.llms.chatgpt.authenticator import Authenticator",
+        ],
+        check=True,
+    )
+    marker.touch()
+    for source in (SOURCE / "app").rglob("*"):
+        if not source.is_file() or source.suffix not in {
+            ".py",
+            ".pyw",
+            ".cjs",
+            ".ps1",
+            ".yaml",
+            ".md",
+        }:
+            continue
+        dest = root / source.relative_to(SOURCE / "app")
+        if dest.name == "config.yaml" and dest.exists():
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, dest)
+    (root / "chatgpt/accounts").mkdir(exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in COMMANDS:
+        shutil.copyfile(SOURCE / "bin" / name, folder / name)
+    if not env.exists():
+        key = "sk-" + secrets.token_hex(32)
+        env.write_text(
+            f"LITELLM_MASTER_KEY={key}\nLITELLM_HTTP2=False\nAIOHTTP_KEEPALIVE_TIMEOUT=0\n",
+            encoding="utf-8",
+        )
+    if not profile.exists():
+        lines = env.read_text(encoding="utf-8").splitlines()
+        key = next(
+            line.split("=", 1)[1]
+            for line in lines
+            if line.startswith("LITELLM_MASTER_KEY=")
+        )
+        profile.parent.mkdir(parents=True, exist_ok=True)
+        profile.write_text(
+            json.dumps(make_profile(root, key), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+
+if __name__ == "__main__":
+    install(Path.home())
