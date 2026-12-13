@@ -25,9 +25,9 @@ PROFILE = Path.home() / ".claude/settings.gpt.json"
 PREFS = ROOT / "panel-prefs.json"
 BACKUP = ROOT / "panel-undo.json"
 ACCOUNTS = ROOT / "chatgpt/accounts"
+engine = runpy.run_path(str(ROOT / "engine.py"))
 schema = runpy.run_path(str(ROOT / "panel_fields.py"))
 FIELDS = schema["FIELDS"]
-CODEX = json.loads((ASSETS / "codex.json").read_bytes())
 DISABLE = {"disableAutoMode", "disableDeepLinkRegistration"}
 TOKEN = secrets.token_urlsafe(32)
 LOCK = threading.Lock()
@@ -81,16 +81,24 @@ def validate(k, value):
             for s in value
         )
     if k == "ui.bookmarks":
-        return len(value) <= 40 and all(
-            isinstance(s, str)
-            and len(s) <= 1024
-            and s.startswith("https://")
-            and urlsplit(s).hostname
-            and not urlsplit(s).username
-            and not urlsplit(s).password
-            for s in value
-        )
+        return len(value) <= 40 and all(valid_bookmark(s) for s in value)
     return False
+
+
+def valid_bookmark(url):
+    if not isinstance(url, str) or len(url) > 1024 or not url.startswith("https://"):
+        return False
+    try:
+        parts = urlsplit(url)
+        return bool(
+            parts.hostname
+            and parts.username is None
+            and parts.password is None
+            and not re.search(r"[\\\s\x00-\x1f]", url)
+            and (parts.port is None or parts.port > 0)
+        )
+    except ValueError:
+        return False
 
 
 def values(profile, prefs):
@@ -166,6 +174,8 @@ def changes_for(profile, prefs, changes):
             current["model"],
             changes.get("effortLevel", current["effortLevel"]),
         )
+    if current["env.BASH_DEFAULT_TIMEOUT_MS"] > current["env.BASH_MAX_TIMEOUT_MS"]:
+        raise ValueError("Обычный тайм-аут Bash превышает максимальный.")
     if current["ui.warning"] <= current["ui.critical"]:
         raise ValueError("Жёлтый порог должен быть больше красного.")
     if (
@@ -332,6 +342,11 @@ def compatible(d):
         for src, dest in [
             ("status_line_use_colors", "ui.statusColor"),
             ("auto_recap", "awaySummaryEnabled"),
+            ("copy_on_select", "ui.copySelection"),
+            ("copy_on_select_clear_selection", "ui.clearSelection"),
+            ("raw_output_mode", "ui.raw"),
+            ("max_conversation_width", "ui.chatWidth"),
+            ("show_tooltips", "ui.hints"),
             ("show_tooltips", "spinnerTipsEnabled"),
         ]:
             options[dest] = tui.get(src)
@@ -340,6 +355,14 @@ def compatible(d):
         if isinstance(tui.get("vim_mode_default"), bool):
             options["editorMode"] = "vim" if tui["vim_mode_default"] else "normal"
         options["theme"] = tui.get("theme")
+        options["ui.theme"] = tui.get("theme")
+        if isinstance(tui.get("effects"), dict):
+            options["ui.welcome"] = tui["effects"].get("welcome")
+            options["ui.progressTitle"] = tui["effects"].get("title")
+        if isinstance(tui.get("notifications"), bool):
+            options["ui.notifyDone"] = options["ui.notifyPermission"] = tui[
+                "notifications"
+            ]
         if tui.get("notifications") is False:
             options["preferredNotifChannel"] = "notifications_disabled"
         elif tui.get("notification_method") == "bel":
@@ -373,6 +396,9 @@ def compatible(d):
     if d.get("check_for_update_on_startup") is False:
         options["env.DISABLE_AUTOUPDATER"] = True
     if isinstance(d.get("agents"), dict):
+        options["ui.parallelChats"] = d["agents"].get(
+            "max_concurrent_threads_per_session"
+        )
         options["env.CLAUDE_CODE_SUBAGENT_MODEL"] = d["agents"].get(
             "default_subagent_model"
         )
@@ -387,47 +413,6 @@ def compatible(d):
     elif d.get("approval_policy") in ("on-request", "untrusted"):
         options["permissions.defaultMode"] = "default"
     return {k: v for k, v in options.items() if validate(k, v)}
-
-
-def as_toml(items):
-    def encode(v):
-        if isinstance(v, dict):
-            return (
-                "{"
-                + ", ".join(
-                    json.dumps(k, ensure_ascii=False) + " = " + encode(a)
-                    for k, a in v.items()
-                )
-                + "}"
-            )
-        if isinstance(v, list):
-            return "[" + ", ".join(encode(a) for a in v) + "]"
-        if v is None:
-            raise ValueError("TOML не поддерживает null.")
-        return json.dumps(v, ensure_ascii=False, allow_nan=False)
-
-    lines = []
-    for key, v in items.items():
-        kind = CODEX.get(key)
-        if (
-            not kind
-            or (isinstance(kind, list) and v not in kind)
-            or (
-                kind in ("string", "integer", "boolean", "number")
-                and type(v)
-                not in {
-                    "string": (str,),
-                    "integer": (int,),
-                    "boolean": (bool,),
-                    "number": (float, int),
-                }[kind]
-            )
-        ):
-            raise ValueError("Неверный тип значения в редакторе Codex.")
-        lines.append(key + " = " + encode(v))
-    content = "\n".join(lines) + "\n"
-    tomllib.loads(content)
-    return content
 
 
 def state():
@@ -461,14 +446,18 @@ def action(req):
     if op == "ping":
         return {}
     if op == "init":
-        return dict(**state(), fields=FIELDS, codex=CODEX, imports=transfer())
+        return dict(
+            **state(),
+            fields=FIELDS,
+            startup="plugins" if sys.argv[1:] == ["--plugins"] else "",
+        )
     if op in ("save", "undo"):
         save(req.get("changes"), req["revision"], op == "undo")
         return state()
-    if op == "toml":
-        return {"content": as_toml(req["items"])}
-    if op == "convert":
-        return {"changes": compatible(tomllib.loads(as_toml(req["items"])))}
+    if op == "plugins":
+        return engine["manage"](ROOT, req)
+    if op == "import":
+        return {"imports": transfer()}
     if op == "choose":
         proc = subprocess.run(
             [sys.executable, "-I", str(ROOT / "panel.py"), "--choose"],
@@ -538,7 +527,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind + "; charset=utf-8")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'",
         )
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")

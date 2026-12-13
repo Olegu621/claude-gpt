@@ -10,12 +10,6 @@ let config,
   query = "",
   focus = false,
   saving = false;
-let codexDraft = {},
-  codexQuery = "",
-  codexGroup = "model",
-  onlyDraft = false;
-const invalidDraft = new Map();
-let exportedDraft = "{}";
 const icons = {
   model: "M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10",
   routing: "M3 5h4v4H3z M17 3h4v4h-4z M17 17h4v4h-4z M7 7h5v12h5 M12 7V5h5",
@@ -32,10 +26,17 @@ const icons = {
   network: "M12 2a10 10 0 1 1-.01 0 M2 12h20 M12 2q-9 10 0 20 9-10 0-20",
   accounts: "M12 2a10 10 0 1 1-.01 0 M12 6a3 3 0 1 1-.01 0 M5 19q7-11 14 0",
   plus: "M7 4v8M3 8h8 M17 10v10M12 15h10",
-  codex: "M8 5l-6 7 6 7 M16 5l6 7-6 7 M14 3l-4 18",
+  chat: "M4 4h16v13H9l-5 4z M8 9h8 M8 13h5",
+  agent: "M5 8h14v11H5z M12 4v4 M9 13h.1 M15 13h.1 M2 12v4 M22 12v4",
+  plugins: "M4 3h7v7H4z M14 14h7v7h-7z M4 14h7v7H4z M17 3v7 M14 6h7",
+  claw: "M8 5l-6 7 6 7 M16 5l6 7-6 7 M14 3l-4 18",
   shortcuts: "M2 5h20v14H2z M6 9h1 M10 9h1 M14 9h1 M18 9h.1 M7 15h10",
 };
 const groups = {
+  plugins: [
+    "Плагины",
+    "Локальные плагины Claude и свои расширения. Изменения применяются сразу к следующему запросу агента и новым сеансам терминала.",
+  ],
   model: [
     "Модель и мышление",
     "Выберите основную модель и глубину рассуждения.",
@@ -50,7 +51,7 @@ const groups = {
   ],
   writing: [
     "Стиль ответов",
-    "Язык и стиль клиента применятся после перезапуска. Пожелания модели — со следующего запроса.",
+    "В чате изменения действуют со следующего запроса. В терминале перезапустите claude-gpt.",
   ],
   context: [
     "Память и контекст",
@@ -78,13 +79,21 @@ const groups = {
     "Разрешения и диагностические данные Claude Code.",
   ],
   network: ["Подключение", "Время ожидания запросов и обновления клиента."],
-  plus: [
-    "Codex++",
-    "Настройки окна для Windows по мотивам расширений Codex++.",
+  chat: [
+    "Интерфейс чата",
+    "Настройки окна Claude GPT Chat применяются при возврате в чат.",
   ],
-  codex: [
-    "Параметры Codex",
-    "Импортируйте совместимые параметры или соберите отдельный файл TOML.",
+  agent: [
+    "Агент проекта",
+    "Управление инструментами ClawGod в графическом чате. Изменения действуют со следующего запроса.",
+  ],
+  plus: [
+    "Фокус и избранное",
+    "Общие настройки чата и панели. Избранные проекты и ссылки сохраняются на компьютере.",
+  ],
+  claw: [
+    "ClawGod",
+    "Эти значения передаются клиенту через профиль Claude GPT. Для терминала откройте новую сессию.",
   ],
   shortcuts: [
     "Быстрые команды",
@@ -92,14 +101,31 @@ const groups = {
   ],
 };
 const buckets = [
-  ["Профиль", ["model", "accounts", "routing", "writing", "context", "agents"]],
+  [
+    "Профиль",
+    [
+      "model",
+      "accounts",
+      "claw",
+      "routing",
+      "writing",
+      "context",
+      "agents",
+      "agent",
+    ],
+  ],
   [
     "Рабочее место",
-    ["terminal", "status", "alerts", "tools", "safety", "network"],
+    ["chat", "terminal", "status", "alerts", "tools", "safety", "network"],
   ],
-  ["Дополнения", ["plus", "codex", "shortcuts"]],
+  ["Дополнения", ["plugins", "plus", "shortcuts"]],
 ];
 const labels = {
+  agent: "Агент проекта",
+  off: "Отключены",
+  both: "Bash и PowerShell",
+  enter: "Enter",
+  ctrlEnter: "Ctrl+Enter",
   auto: "Автоматически",
   default: "Стандартный",
   normal: "Обычный",
@@ -173,7 +199,7 @@ async function api(op, args = {}) {
   const res = await fetch("/api", {
     method: "POST",
     headers: { "X-Panel": token, "Content-Type": "application/json" },
-    body: JSON.stringify({ op, ...args }),
+    body: JSON.stringify({ op, ...args, panel: window.parent !== window }),
   });
   if (res.status === 403) throw Error("Откройте /settings заново.");
   const obj = await res.json();
@@ -295,7 +321,10 @@ function field(key) {
   const row = el("div", "row");
   row.dataset.key = key;
   const desc = el("div");
-  desc.append(el("b", "", label));
+  desc.append(
+    el("b", "", label),
+    el("span", "scope", config.fields[key].scope),
+  );
   if (config.inherited.includes(key)) {
     const set = btn(
       "Не задано",
@@ -585,28 +614,6 @@ async function refreshAccounts() {
   accountRows();
   nav();
 }
-const nativeLabel = {
-  model: "Модели",
-  features: "Флаги функций",
-  tui: "Терминал",
-  desktop: "Рабочий стол",
-  memories: "Память",
-  agents: "Агенты",
-  browser_use: "Браузер",
-  windows: "Windows",
-  history: "История",
-  general: "Основные",
-  audio: "Звук",
-  permissions: "Разрешения",
-  mcp_servers: "Серверы MCP",
-};
-function nativeGroup(k) {
-  return k.startsWith("model")
-    ? "model"
-    : k.includes(".")
-      ? k.split(".")[0]
-      : "general";
-}
 async function preview(item) {
   const keys = Object.keys(item.changes).filter(
     (k) =>
@@ -635,183 +642,131 @@ async function preview(item) {
   navigate("model");
   say("Параметры добавлены в черновик.");
 }
-function native() {
+function importProfile() {
   const line = el("div", "line");
-  for (const item of config.imports) {
-    const keys = Object.keys(item.changes);
-    const imp = btn("Из " + item.name + " · " + keys.length, () =>
-      preview(item),
-    );
-    imp.disabled = !keys.length;
-    line.append(imp);
-  }
-  const open = el("a", "", "Открыть Codex ↗");
-  open.href = "codex://settings";
-  line.append(open);
-  page.append(line);
-  page.append(
-    el(
-      "div",
-      "note",
-      "Редактор Codex · " +
-        Object.keys(config.codex).length +
-        " полей. Перенесите совместимые значения в профиль или скачайте отдельный TOML. Черновик редактора хранится до закрытия окна. Файлы Codex не изменяются. Не вводите секреты.",
-    ),
-  );
-  const controls = el("div", "line"),
-    queryBox = el("input"),
-    group = el("select"),
-    filter = btn("", () => {
-      onlyDraft = !onlyDraft;
-      display();
-    });
-  queryBox.placeholder = "Поиск по ключу Codex";
-  queryBox.value = codexQuery;
-  group.add(new Option("Все группы", "all"));
-  for (const g of [
-    ...new Set(Object.keys(config.codex).map(nativeGroup)),
-  ].sort())
-    group.add(new Option(nativeLabel[g] || g, g));
-  group.value = codexGroup;
-  group.onchange = () => {
-    codexGroup = group.value;
-    onlyDraft = false;
-    display();
-  };
-  queryBox.oninput = () => {
-    codexQuery = queryBox.value;
-    onlyDraft = false;
-    display();
-  };
-  const exp = btn("Скачать TOML", async () => {
-    const snapshot = JSON.stringify(codexDraft);
-    const { content } = await api("toml", { items: codexDraft });
-    const a = el("a");
-    a.href = URL.createObjectURL(
-      new Blob([content], { type: "text/plain;charset=utf-8" }),
-    );
-    a.download = "codex-settings.toml";
-    a.click();
-    exportedDraft = snapshot;
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    say("Экспортирован отдельный файл TOML.");
-  });
-  const convert = btn("Перенести в Claude GPT", async () =>
-    preview({
-      name: "редактора Codex",
-      ...(await api("convert", { items: codexDraft })),
-    }),
-  );
-  controls.append(queryBox, group, filter, exp, convert);
-  page.append(controls);
-  const box = el("div", "card");
-  page.append(box);
-  function count() {
-    const invalid = invalidDraft.size;
-    const n = Object.keys(codexDraft).length;
-    filter.textContent =
-      (onlyDraft ? "Показать все" : "Выбрано") +
-      " · " +
-      (n + invalid) +
-      (invalid ? " · Ошибок " + invalid : "");
-    convert.disabled = exp.disabled = !n || invalid > 0;
-  }
-  function display() {
-    box.replaceChildren();
-    for (const [key, kind] of Object.entries(config.codex)) {
-      if (
-        onlyDraft
-          ? !Object.hasOwn(codexDraft, key) && !invalidDraft.has(key)
-          : codexQuery
-            ? !key.includes(codexQuery.toLowerCase())
-            : codexGroup !== "all" && nativeGroup(key) !== codexGroup
-      )
-        continue;
-      const r = el("div", "row"),
-        desc = el("div");
-      desc.append(
-        el("div", "code", key),
-        el(
-          "small",
-          "",
-          kind === "json"
-            ? "JSON · строка в кавычках, массив или объект"
-            : Array.isArray(kind)
-              ? "Выбор значения"
-              : kind,
-        ),
-      );
-      r.append(desc);
-      let e,
-        options =
-          kind === "boolean"
-            ? ["true", "false"]
-            : Array.isArray(kind)
-              ? kind
-              : null;
-      if (options) {
-        e = el("select");
-        e.add(new Option("Не задано", ""));
-        for (const s of options) e.add(new Option(s, s));
-      } else {
-        e = el("input");
-        e.placeholder = "Не задано";
-        if (["integer", "number"].includes(kind)) {
-          e.type = "number";
-          e.step = kind === "integer" ? 1 : "any";
-        }
-      }
-      e.setAttribute("aria-label", key);
-      if (invalidDraft.has(key)) {
-        e.value = invalidDraft.get(key);
-        e.setCustomValidity("Проверьте значение");
-      }
-      if (Object.hasOwn(codexDraft, key))
-        e.value =
-          kind === "json"
-            ? JSON.stringify(codexDraft[key])
-            : String(codexDraft[key]);
-      e.oninput = () => {
-        e.setCustomValidity("");
-        invalidDraft.delete(key);
-        try {
-          if (!e.validity.valid) throw new Error();
-          if (!e.value) delete codexDraft[key];
-          else
-            codexDraft[key] =
-              kind === "json"
-                ? JSON.parse(e.value)
-                : kind === "boolean"
-                  ? e.value === "true"
-                  : e.type === "number"
-                    ? e.valueAsNumber
-                    : e.value;
-          if (
-            codexDraft[key] === null ||
-            (kind === "integer" &&
-              e.value &&
-              !Number.isSafeInteger(codexDraft[key]))
-          )
-            throw new Error();
-        } catch {
-          e.setCustomValidity(
-            kind === "json"
-              ? "Проверьте JSON. TOML не поддерживает null."
-              : "Проверьте число",
-          );
-          invalidDraft.set(key, e.value);
-          delete codexDraft[key];
-        }
-        count();
-      };
-      r.append(e);
-      box.append(r);
+  const load = btn("Перенести совместимые настройки из Codex…", async () => {
+    const { imports } = await api("import");
+    if (!imports.some((x) => Object.keys(x.changes).length))
+      return say("Совместимых настроек не найдено.");
+    line.replaceChildren();
+    for (const item of imports) {
+      if (Object.keys(item.changes).length)
+        line.append(btn(item.name, () => preview(item)));
     }
-    if (!box.children.length)
-      box.append(el("div", "row", "Нет параметров по этому фильтру."));
-    count();
+  });
+  line.append(load);
+  page.append(line);
+}
+async function pluginPage() {
+  const area = el("div", "pluginArea");
+  page.append(area);
+  async function update(action = "list", args = {}) {
+    const { plugins } = await api("plugins", { action, ...args });
+    area.replaceChildren();
+    const bar = el("div", "line");
+    const create = btn("Создать своё", () => {
+      const line = el("div", "line"),
+        input = el("input");
+      input.placeholder = "my-extension";
+      input.maxLength = 43;
+      line.append(
+        input,
+        btn("Создать шаблон", () => update("create", { name: input.value })),
+        btn("Отмена", () => line.remove()),
+      );
+      bar.after(line);
+      input.focus();
+    });
+    bar.append(
+      btn("Подключить папку", async () => {
+        const { folder } = await api("choose");
+        if (folder) await update("add", { path: folder });
+      }),
+      create,
+      btn("Обновить", () => update()),
+    );
+    area.append(
+      bar,
+      el(
+        "div",
+        "note",
+        "Новые плагины отключены. Проверьте код перед включением. Шаблон содержит свою команду /имя:hello и инструмент в extension.mjs. Расширения запускаются с правами вашего пользователя.",
+      ),
+    );
+    const search = el("input");
+    search.type = "search";
+    search.placeholder = "Поиск по плагинам";
+    search.hidden = plugins.length < 4;
+    const box = el("div", "card");
+    area.append(
+      search,
+      el(
+        "div",
+        "sub",
+        "Включено " +
+          plugins.filter((x) => x.active).length +
+          " из " +
+          plugins.length,
+      ),
+      box,
+    );
+    for (const x of plugins) {
+      const row = el("div", "row pluginItem"),
+        desc = el("div"),
+        actions = el("div", "pluginButtons");
+      desc.append(
+        el("b", "", x.name),
+        el("span", "scope", x.version || "Локальный"),
+        el("small", "", x.description),
+        el("small", "", x.components.join(" · ")),
+        el("small", "", x.path),
+      );
+      const path = x.path;
+      const toggle = btn(
+        x.active ? "Выключить" : "Включить",
+        async () => {
+          if (
+            !x.active &&
+            !(await confirmAction(
+              "Доверяете плагину " + x.name + "?",
+              path +
+                " — проверьте скрипты, хуки и MCP-серверы. Они могут выполнять команды на компьютере.",
+              "Включить",
+            ))
+          )
+            return;
+          await update(x.active ? "disable" : "enable", { path });
+        },
+        x.active ? "" : "primary",
+      );
+      actions.append(
+        toggle,
+        btn("Папка", () => api("plugins", { action: "open", path })),
+      );
+      if (!x.builtin)
+        actions.append(
+          btn("Отключить и убрать", async () => {
+            if (
+              await confirmAction(
+                "Убрать " + x.name + "?",
+                "Файлы плагина останутся на диске.",
+                "Убрать",
+              )
+            )
+              await update("remove", { path });
+          }),
+        );
+      row.append(desc, actions);
+      box.append(row);
+    }
+    search.oninput = () => {
+      for (const r of box.children)
+        r.hidden = !r.textContent
+          .toLowerCase()
+          .includes(search.value.toLowerCase());
+    };
   }
-  display();
+  await update();
 }
 function draw() {
   nav();
@@ -838,25 +793,26 @@ function draw() {
         rows(selected);
       }
     }
-    const link = btn("Искать «" + query + "» в схеме Codex", () => {
-      codexQuery = query;
-      onlyDraft = false;
-      navigate("codex");
-    });
-    const l = el("div", "line");
-    l.append(link);
-    page.append(l);
+    if (!found.length)
+      page.append(
+        el("div", "note", "Ничего не найдено. Попробуйте другое название."),
+      );
   } else if (section === "accounts") accountPage();
-  else if (section === "codex") native();
+  else if (section === "plugins") pluginPage();
   else if (section === "shortcuts") {
+    rows(keys.filter((k) => config.fields[k].group === section));
+    page.append(el("div", "sub", "Команды терминала и панели"));
     const box = el("div", "card");
     for (const [a, b] of [
+      ["/plugins", "Управление плагинами и создание своих"],
       ["/settings", "Панель настроек"],
       ["/login", "Добавить аккаунт"],
       ["/persistent on · off", "Дополнительный проход"],
       ["/model · /effort", "Модель и усилие"],
       ["claude-bat", "Следующий аккаунт в PowerShell"],
       ["Ctrl + V · Alt + V", "Вставить изображение"],
+      ["/focus", "Режим фокуса в чате или профиле терминала"],
+      ["/projects · /bookmarks", "Проекты и закладки в окне чата"],
       ["Ctrl + K", "Поиск по настройкам"],
       ["Ctrl + S", "Сохранить профиль"],
       ["Ctrl + Shift + \\", "Скрыть панель навигации"],
@@ -869,6 +825,7 @@ function draw() {
   } else {
     if (section === "model") modelBanner();
     rows(keys.filter((k) => config.fields[k].group === section));
+    if (section === "claw") importProfile();
     if (section === "plus") {
       projects();
       bookmarks();
@@ -948,7 +905,7 @@ async function persist(undo = false) {
     say(
       undo
         ? "Предыдущие параметры восстановлены."
-        : "Сохранено. Перезапустите claude-gpt для применения настроек клиента.",
+        : "Сохранено. Вернитесь в чат или откройте новую сессию claude-gpt.",
     );
   } finally {
     saving = false;
@@ -1006,22 +963,51 @@ document.addEventListener("keydown", (e) => {
   }
 });
 window.addEventListener("beforeunload", (e) => {
-  if (
-    config &&
-    (Object.keys(delta()).length ||
-      invalidDraft.size ||
-      (Object.keys(codexDraft).length &&
-        JSON.stringify(codexDraft) !== exportedDraft))
-  ) {
+  if (config && Object.keys(delta()).length) {
     e.preventDefault();
     e.returnValue = true;
+  }
+});
+let requested = null;
+window.addEventListener("message", (e) => {
+  if (
+    e.origin !== location.origin ||
+    e.source !== window.parent ||
+    !Object.hasOwn(groups, e.data?.section)
+  )
+    return;
+  requested = e.data.section;
+  if (config) {
+    navigate(requested);
+    window.dispatchEvent(new Event("focus"));
   }
 });
 async function init() {
   config = await api("init");
   data = structuredClone(config.values);
+  if (config.startup === "plugins") section = "plugins";
+  if (requested) section = requested;
   focus = innerWidth < 681;
   draw();
+  window.addEventListener("focus", async () => {
+    // Chat and the terminal can change favorites or the view mode.
+    const revision = config.revision;
+    const editing = () =>
+      saving || $("dialog").open || Object.keys(delta()).length > 0;
+    if (editing()) return;
+    const fresh = await api("init");
+    if (
+      editing() ||
+      config.revision !== revision ||
+      fresh.revision === revision
+    )
+      return;
+    const top = $("scroll").scrollTop;
+    config = fresh;
+    data = structuredClone(config.values);
+    draw();
+    $("scroll").scrollTop = top;
+  });
   setInterval(
     () =>
       api("ping").catch(() =>

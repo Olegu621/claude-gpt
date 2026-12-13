@@ -67,7 +67,7 @@ partial class Setup {
         if(i==1)return Find("git")!=null;
         if(i==2){
             string node=Find("node");
-            return node!=null && Run(node,"-e \"process.exit(parseInt(process.versions.node)>=20?0:1)\"",temp)==0;
+            return node!=null && Run(node,"-e \"process.exit(parseInt(process.versions.node)>=24||parseInt(process.versions.node)==22&&parseInt(process.versions.node.split('.')[1])>=19?0:1)\"",temp)==0;
         }
         return Find("clawgod")!=null || Find("claude")!=null || File.Exists(Path.Combine(Root,@"aot\claude.aot.exe"));
     }

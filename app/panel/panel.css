@@ -671,3 +671,48 @@ dialog .line {
     display: none;
   }
 }
+
+.scope {
+  display: inline-block;
+  font-size: 11px;
+  color: var(--text);
+  margin-left: 9px;
+  white-space: nowrap;
+  vertical-align: 1px;
+  font-weight: 400;
+}
+.row.changed .scope {
+  color: var(--accent);
+}
+
+.pluginArea .line,
+.pluginButtons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pluginButtons {
+  justify-content: flex-end;
+  min-width: 145px;
+}
+.pluginItem small {
+  display: block;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  color: var(--muted);
+  max-width: 480px;
+}
+.pluginItem .scope {
+  margin-left: 8px;
+}
+.pluginArea input[type="search"] {
+  width: 100%;
+  margin-top: 16px;
+}
+.pluginItem[hidden] {
+  display: none;
+}
+.pluginArea .pluginButtons button {
+  font-size: 13px;
+  padding: 7px 10px;
+}

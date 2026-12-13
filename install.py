@@ -40,6 +40,10 @@ def make_profile(root, key):
         "UserPromptExpansion": [
             {"matcher": "^login$", "hooks": [command("login_hook.py")]},
             {"matcher": "^settings$", "hooks": [command("login_hook.py")]},
+            {
+                "matcher": "^(focus|bookmarks|projects|plugins|gpt-plugins)$",
+                "hooks": [command("login_hook.py")],
+            },
         ],
         **{
             event: [{"hooks": [command("gpt_status.py", " --hook")]}]
@@ -52,14 +56,14 @@ def make_profile(root, key):
 def enable_panel(root, profile):
     data = json.loads(profile.read_bytes())
     entries = data.setdefault("hooks", {}).setdefault("UserPromptExpansion", [])
-    entry = make_profile(root, "")["hooks"]["UserPromptExpansion"][1]
+    required = make_profile(root, "")["hooks"]["UserPromptExpansion"][1:]
+    missing = [entry for entry in required if entry not in entries]
     migrate_max = data.get("effortLevel") == "max" and not data.get("env", {}).get(
         "CLAUDE_CODE_EFFORT_LEVEL"
     )
-    if entry in entries and not migrate_max:
+    if not missing and not migrate_max:
         return
-    if entry not in entries:
-        entries.append(entry)
+    entries.extend(missing)
     if migrate_max:
         model = data.get("model") or data["env"]["ANTHROPIC_MODEL"]
         runpy.run_path(str(SOURCE / "app/panel_fields.py"))["set_effort"](
@@ -113,22 +117,38 @@ def install(home):
         ],
         check=True,
     )
+    npm = shutil.which("npm.cmd") or shutil.which("npm")
+    if not npm:
+        sys.exit("Install Node.js with npm first.")
+    engine = root / "engine"
+    engine.mkdir(exist_ok=True)
+    for name in ("package.json", "package-lock.json"):
+        shutil.copyfile(SOURCE / "app/engine" / name, engine / name)
+    subprocess.run(
+        [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+        cwd=engine,
+        check=True,
+    )
     marker.touch()
     for source in (SOURCE / "app").rglob("*"):
-        if not source.is_file() or (
-            source != SOURCE / "app/panel/codex.json"
-            and source.suffix
-            not in {
-                ".html",
-                ".css",
-                ".js",
-                ".py",
-                ".pyw",
-                ".cjs",
-                ".ps1",
-                ".yaml",
-                ".md",
-            }
+        if (
+            "node_modules" in source.parts
+            or not source.is_file()
+            or (
+                source.suffix
+                not in {
+                    ".html",
+                    ".css",
+                    ".js",
+                    ".py",
+                    ".pyw",
+                    ".cjs",
+                    ".mjs",
+                    ".ps1",
+                    ".yaml",
+                    ".md",
+                }
+            )
         ):
             continue
         dest = root / source.relative_to(SOURCE / "app")

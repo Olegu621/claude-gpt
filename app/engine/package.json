@@ -1,0 +1,5 @@
+{
+  "name": "claude-gpt-engine",
+  "private": true,
+  "dependencies": {"@earendil-works/pi-codemode":"1.10.0"}
+}

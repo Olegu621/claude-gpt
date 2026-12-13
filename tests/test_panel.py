@@ -2,7 +2,6 @@ import importlib.util
 import json
 import tempfile
 import threading
-import tomllib
 import unittest
 from http.client import HTTPConnection
 from pathlib import Path
@@ -66,14 +65,15 @@ class PanelTests(unittest.TestCase):
     def test_merge_idempotent(self):
         data = self.original
         hooks = data["hooks"]["UserPromptExpansion"]
-        self.assertEqual(hooks.pop()["matcher"], "^settings$")
+        expected = hooks[1:]
+        del hooks[1:]
         self.p.write(self.p.PROFILE, data)
         for _ in range(2):
             self.install.enable_panel(self.root, self.p.PROFILE)
         actual = self.p.read(self.p.PROFILE)
-        self.assertEqual(
-            actual["hooks"]["UserPromptExpansion"].pop()["matcher"], "^settings$"
-        )
+        restored = actual["hooks"]["UserPromptExpansion"]
+        self.assertEqual(restored[1:], expected)
+        del restored[1:]
         self.assertEqual(actual, data)
 
     def test_roundtrip(self):
@@ -113,6 +113,9 @@ class PanelTests(unittest.TestCase):
             {"env.ANTHROPIC_API_KEY": "bad"},
             {"env.CLAUDE_CODE_MAX_CONTEXT_TOKENS": 8192},
             {"ui.bookmarks": ["file:///local"]},
+            {"ui.bookmarks": ["https://example.com:invalid"]},
+            {"ui.bookmarks": ["https://[bad"]},
+            {"ui.bookmarks": ["https://example .com"]},
             {"ui.projects": ["https://bad"]},
             {"ui.paste": 0},
             {"permissions.defaultMode": "bypassPermissions"},
@@ -147,25 +150,27 @@ class PanelTests(unittest.TestCase):
         self.assertNotIn("private-test-marker", msg)
         self.assertEqual(h.hook(dict(ev, prompt="/settings")), {})
 
-    def test_codex_editor(self):
+    def test_clawgod_import(self):
         p = self.p
-        items = {
-            "tui.vim_mode_default": True,
-            "model_reasoning_effort": "medium",
-            "model_context_window": 250000,
-            "desktop": {"demo.key": ["Тест", 12]},
-            "tui.status_line": ["project-root", "weekly-limit"],
-        }
-        self.assertEqual(tomllib.loads(p.as_toml(items))["desktop"], items["desktop"])
-        self.assertEqual(len({k.split(".")[0] for k in p.CODEX}), 106)
-        changes = p.action({"op": "convert", "items": items})["changes"]
-        self.assertEqual(changes["editorMode"], "vim")
-        self.assertTrue(changes["ui.statusProject"])
-        self.assertFalse(changes["ui.statusShort"])
-        self.assertEqual(changes["effortLevel"], "medium")
-        self.assertNotIn("desktop", changes)
-        with self.assertRaises(ValueError):
-            p.as_toml({"model_context_window": True})
+        self.assertNotIn("codex", p.action({"op": "init"}))
+        mapped = p.compatible(
+            {
+                "tui": {
+                    "vim_mode_default": True,
+                    "copy_on_select": True,
+                    "status_line": ["project-root", "weekly-limit"],
+                },
+                "model_reasoning_effort": "medium",
+                "desktop": {"private": "x"},
+            }
+        )
+        self.assertEqual(mapped["editorMode"], "vim")
+        self.assertTrue(mapped["ui.copySelection"])
+        self.assertTrue(mapped["ui.statusProject"])
+        self.assertFalse(mapped["ui.statusShort"])
+        self.assertNotIn("desktop", mapped)
+        self.assertEqual(mapped["effortLevel"], "medium")
+        self.assertTrue(all(p.validate(k, v) for k, v in mapped.items()))
 
     def test_local_session(self):
         p = self.p

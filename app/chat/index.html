@@ -34,6 +34,7 @@
           ></button>
         </div>
         <div id="folders"></div>
+        <div id="savedLinks"></div>
         <div id="history"></div>
       </div>
       <div class="bottom">
@@ -58,6 +59,8 @@
         <button id="project" title="Папка текущего чата" data-icon="folder">
           <span>Выбрать проект</span><i data-icon="down"></i>
         </button>
+        <button id="bookmarks" title="Закладки" data-icon="bookmark"></button>
+        <button id="focusMode" title="Режим фокуса" data-icon="focus"></button>
         <button id="theme" title="Изменить тему" data-icon="moon"></button>
       </header>
       <section id="canvas" class="empty">
@@ -97,8 +100,9 @@
                 <span></span><i data-icon="down"></i>
               </button>
               <span class="space"></span>
-              <button id="mode" title="Режим работы">
-                <i data-icon="chat"></i><span>Чат</span><i data-icon="down"></i>
+              <button id="mode" title="Агент ClawGod · Только Code Mode">
+                <i data-icon="agent"></i><span>ClawGod · Code Mode</span
+                ><i data-icon="down"></i>
               </button>
               <button
                 id="send"
@@ -115,6 +119,12 @@
         </div>
       </section>
       <div id="drop" hidden>Отпустите, чтобы прикрепить изображение</div>
+      <button
+        id="exitFocus"
+        hidden
+        title="Выйти из фокуса · Esc"
+        data-icon="focus"
+      ></button>
     </main>
     <div id="menu" hidden></div>
     <div id="toast" role="status" hidden></div>
@@ -138,6 +148,10 @@
           ><button value="yes" id="accept">Готово</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="preferences">
+      <button id="returnChat">← Вернуться к агенту</button
+      ><iframe id="panelFrame" title="Настройки Claude GPT"></iframe>
     </dialog>
   </body>
 </html>

@@ -4,6 +4,9 @@ const token = location.hash.slice(1) || sessionStorage.getItem("chat");
 if (token) sessionStorage.setItem("chat", token);
 history.replaceState(null, "", "/");
 const shapes = {
+  bookmark: "M6 3h12v18l-6-4-6 4z",
+  focus:
+    "M8 3H3v5M16 3h5v5M3 16v5h5m8 0h5v-5 M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
   logo: "M5 6l6 6-6 6 M13 18h6",
   side: "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2 M9 4v16",
   new: "M12 4H5Q3 4 3 6v13q0 2 2 2h13q2 0 2-2v-7 M10 11L19 2l3 3-9 9-4 1z",
@@ -103,7 +106,6 @@ let config,
   folder = "",
   model = "",
   effort = "",
-  mode = "chat",
   imgs = [],
   messages = [],
   updated = 0,
@@ -161,15 +163,24 @@ function hide() {
 function pop(anchor, items) {
   menu.replaceChildren(...items);
   menu.hidden = false;
-  const rect = anchor.getBoundingClientRect();
+  const scale = config.ui.scale / 100,
+    pos = anchor.getBoundingClientRect();
+  const rect = {
+    left: pos.left / scale,
+    bottom: pos.bottom / scale,
+    top: pos.top / scale,
+  };
   menu.style.left =
-    Math.max(8, Math.min(innerWidth - menu.offsetWidth - 9, rect.left)) + "px";
+    Math.max(
+      8,
+      Math.min(innerWidth / scale - menu.offsetWidth - 9, rect.left),
+    ) + "px";
   menu.style.top =
     Math.max(
       8,
       Math.min(
-        innerHeight - menu.offsetHeight - 9,
-        rect.bottom + menu.offsetHeight + 12 > innerHeight
+        innerHeight / scale - menu.offsetHeight - 9,
+        rect.bottom + menu.offsetHeight + 12 > innerHeight / scale
           ? rect.top - menu.offsetHeight - 6
           : rect.bottom + 5,
       ),
@@ -233,7 +244,160 @@ function showImage(url) {
   img.src = url;
   $("results").append(img);
 }
+let focused = false,
+  edgeTimer;
+const addon = (name) => config && !config.ui.pause && config.ui[name];
+function focusMode(enabled) {
+  if (enabled && !addon("focus"))
+    return toast("Включите фокус в разделе «Фокус и избранное».");
+  focused = enabled;
+  document.body.classList.toggle("concentrate", focused);
+  document.body.classList.remove("peek");
+  clearTimeout(edgeTimer);
+  edgeTimer = null;
+  $("exitFocus").hidden = !focused;
+  hide();
+  box.focus();
+}
+$("focusMode").onclick = () => focusMode(true);
+$("exitFocus").onclick = () => focusMode(false);
+document.addEventListener("pointermove", (e) => {
+  if (!focused) return;
+  if (e.clientX < 8 && !edgeTimer) {
+    edgeTimer = setTimeout(() => {
+      if (focused) document.body.classList.add("peek");
+    }, 250);
+  } else if (e.clientX >= 8) {
+    clearTimeout(edgeTimer);
+    edgeTimer = null;
+    if (!e.target.closest("aside") && menu.hidden)
+      document.body.classList.remove("peek");
+  }
+});
+async function saveChoice(op, value, add) {
+  await api(op, { value, add });
+  await refresh();
+  toast(add ? "Добавлено в избранное" : "Убрано из избранного");
+}
+function setContext(element, fn) {
+  element.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    fn();
+  });
+  element.addEventListener("keydown", (e) => {
+    if (e.shiftKey && e.key === "F10") {
+      e.preventDefault();
+      fn();
+    }
+  });
+}
+function bookmarkMenu() {
+  if (!addon("browser")) return toast("Включите закладки в настройках.");
+  const items = [heading("Закладки")];
+  for (const url of config.ui.bookmarks) {
+    const a = el("a", "bookmarkLink", url);
+    a.href = url;
+    a.title = url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.onclick = hide;
+    const row = el("div", "bookmarkRow");
+    row.append(
+      a,
+      tool("x", "Убрать закладку", () => {
+        hide();
+        return saveChoice("bookmark", url, false);
+      }),
+    );
+    items.push(row);
+  }
+  items.push(
+    option("plus", "Добавить ссылку", async () => {
+      const raw = await dialog(
+        "Добавить закладку",
+        "HTTPS-ссылка без логина и пароля.",
+        "Сохранить",
+        "https://",
+      );
+      if (typeof raw !== "string") return;
+      let url;
+      try {
+        url = new URL(raw);
+      } catch {
+        return toast("Проверьте адрес.");
+      }
+      if (
+        url.protocol !== "https:" ||
+        !url.hostname ||
+        url.username ||
+        url.password
+      )
+        return toast("Нужна HTTPS-ссылка без логина и пароля.");
+      return saveChoice("bookmark", url.href, true);
+    }),
+  );
+  pop(focused ? $("exitFocus") : $("bookmarks"), items);
+}
+$("bookmarks").onclick = bookmarkMenu;
+thread.addEventListener("contextmenu", (e) => {
+  const a = e.target.closest('a[href^="https://"]');
+  if (!addon("browser") || !a) return;
+  e.preventDefault();
+  const saved = config.ui.bookmarks.includes(a.href);
+  pop(a, [
+    option(
+      "bookmark",
+      saved ? "Убрать из закладок" : "Сохранить в закладки",
+      () => saveChoice("bookmark", a.href, !saved),
+    ),
+    option("copy", "Копировать ссылку", () => copy(a.href)),
+  ]);
+});
+thread.addEventListener("mouseup", async (e) => {
+  if (
+    !config?.ui.copySelection ||
+    e.button !== 0 ||
+    !e.target.closest(".markdown")
+  )
+    return;
+  const selection = window.getSelection();
+  if (
+    !selection.isCollapsed &&
+    thread.contains(selection.anchorNode) &&
+    thread.contains(selection.focusNode)
+  ) {
+    await copy(selection.toString());
+    if (config.ui.clearSelection) selection.removeAllRanges();
+  }
+});
 function applyTheme() {
+  const u = config.ui,
+    root = document.documentElement;
+  root.style.setProperty("--zoom", u.scale / 100);
+  root.style.setProperty("--rail", u.railWidth + "px");
+  root.style.setProperty("--dialog-width", u.chatWidth + "px");
+  root.style.setProperty("--font-size", u.fontSize + "px");
+  root.classList.toggle("compact", u.density === "compact");
+  root.classList.toggle("still", !u.motion || u.prefersReducedMotion);
+  root.classList.toggle("wrapCode", u.wrap);
+  root.classList.toggle("hideHints", !u.hints);
+  $("mark").style.display = u.welcome ? "" : "none";
+  $("suggestions").hidden = !u.suggestions;
+  $("hint").textContent =
+    u.submit === "ctrlEnter"
+      ? "Ctrl+Enter — отправить · Enter — новая строка"
+      : "Enter — отправить · Shift+Enter — новая строка";
+  $("bookmarks").hidden = !addon("browser");
+  $("focusMode").hidden = !addon("focus");
+  $("focusMode").title = "Режим фокуса · " + u.keyFocus;
+  $("search").querySelector("kbd").textContent = u.keySearch;
+  $("new").querySelector("kbd").textContent = u.keyNew.replace("Shift+", "⇧");
+  $("settings").title = "Настройки · " + u.keySettings;
+  $("collapse").title = $("expand").title = "Боковая панель · " + u.keySidebar;
+  $("attach").title = u.paste
+    ? "Добавить изображение · Ctrl+V"
+    : "Добавить изображение";
+  if (!addon("focus") && focused) focusMode(false);
   const t = theme || config.theme;
   const dark =
     t === "dark" ||
@@ -248,6 +412,11 @@ $("theme").onclick = () => {
   applyTheme();
 };
 function toggle() {
+  if (focused) {
+    focusMode(false);
+    document.body.classList.remove("minimal");
+    return;
+  }
   document.body.classList.toggle("minimal");
 }
 $("expand").onclick = $("collapse").onclick = toggle;
@@ -260,9 +429,6 @@ box.oninput = resize;
 function compose() {
   $("model").querySelector("span").textContent = modelName(model);
   $("effort").querySelector("span").textContent = levels[effort];
-  $("mode").querySelector("span").textContent =
-    mode === "agent" ? "Агент" : "Чат";
-  $("mode").querySelector("i").replaceChildren(icon(mode));
   $("project").querySelector("span").textContent = folder
     ? folderName(folder)
     : "Выбрать проект";
@@ -271,34 +437,34 @@ function compose() {
   if (current) $("title").append(icon("down"));
   $("title").disabled = !current;
   $("send").replaceChildren(icon(job ? "stop" : "up"));
-  $("send").title = job ? "Остановить ответ" : "Отправить · Enter";
+  $("send").title = job
+    ? "Остановить ответ"
+    : "Отправить · " +
+      (config.ui.submit === "ctrlEnter" ? "Ctrl+Enter" : "Enter");
   $("send").setAttribute("aria-label", $("send").title);
-  for (let id of ["model", "mode", "effort"]) $(id).disabled = !!job || loading;
+  for (let id of ["model", "effort"]) $(id).disabled = !!job || loading;
   $("suggestions").replaceChildren();
-  const samples =
-    mode === "agent"
-      ? [
-          [
-            "folder",
-            "Изучить проект",
-            "Изучи структуру проекта и расскажи, как он устроен. Пока ничего не меняй.",
-          ],
-          [
-            "search",
-            "Проверить изменения",
-            "Проверь последние изменения в проекте и укажи возможные ошибки. Не меняй файлы.",
-          ],
-          [
-            "code",
-            "Запустить тесты",
-            "Определи, как запускаются тесты проекта, и проверь их. Расскажи, что нашёл.",
-          ],
-        ]
-      : [
-          ["code", "Написать код", "Помоги написать код, который "],
-          ["idea", "Найти идею", "Предложи несколько идей для "],
-          ["text", "Разобрать текст", "Разбери этот текст и выдели главное:\n"],
-        ];
+  const samples = [
+    [
+      "folder",
+      "Изучить проект",
+      "Изучи структуру проекта и расскажи, как он устроен. Пока ничего не меняй.",
+    ],
+    [
+      "search",
+      "Проверить изменения",
+      "Проверь последние изменения в проекте и укажи возможные ошибки. Не меняй файлы.",
+    ],
+    [
+      "code",
+      "Запустить тесты",
+      "Определи, как запускаются тесты проекта, и проверь их. Расскажи, что нашёл.",
+    ],
+  ];
+  document.title =
+    job && config.ui.progressTitle
+      ? "Работаю · Claude GPT"
+      : "Claude GPT • Чат";
   for (const [ic, label, s] of samples)
     $("suggestions").append(
       button(ic, label, () => {
@@ -343,78 +509,108 @@ $("effort").onclick = () =>
   ]);
 $("mode").onclick = () =>
   pop($("mode"), [
-    heading("Доступ к проекту"),
-    option(
-      "chat",
-      "Чат без инструментов",
-      () => {
-        mode = "chat";
-        compose();
-      },
-      mode === "chat",
-    ),
-    option(
-      "agent",
-      "Агент с инструментами",
-      async () => {
-        if (!folder) return choose();
-        mode = "agent";
-        compose();
-      },
-      mode === "agent",
-    ),
+    heading("Агент ClawGod · Только Code Mode"),
+    option("settings", "Плагины", () => settings("plugins")),
+    option("agent", "Инструменты и шаги", () => settings("agent")),
+    option("folder", "Доступ и разрешения", () => settings("safety")),
+    option("code", "Настройки ClawGod", () => settings("claw")),
   ]);
-function account() {
-  const a = config.accounts.find((a) => a.active);
-  $("avatar").textContent = a ? "№" + a.id.slice(7) : "+";
-  $("identity").replaceChildren(
-    document.createTextNode(
-      a ? "Аккаунт №" + a.id.slice(7) : "Войти в ChatGPT",
-    ),
-    el(
-      "small",
+function quota(a, total = false, compact = false) {
+  const u = config.ui,
+    out = el("small", "quotaValues");
+  for (const [k, label, visible] of [
+    [300, "5 ч", u.statusShort],
+    [10080, "7 дн", u.statusWeek],
+  ]) {
+    if (!visible) continue;
+    const nums = config.accounts.map((row) => row[k]).filter(Number.isFinite);
+    const sum = nums.reduce((x, y) => x + y, 0);
+    const n = total
+      ? nums.length
+        ? Math.round((sum / nums.length) * 10) / 10
+        : null
+      : a[k];
+    const part = el(
+      "span",
       "",
+      label +
+        "  " +
+        amount(n) +
+        (total && !compact && nums.length && u.statusRaw
+          ? " (" + Math.round(sum * 10) / 10 + "/" + nums.length * 100 + ")"
+          : ""),
+    );
+    if (u.statusColor && n != null)
+      part.className =
+        n <= u.critical ? "critical" : n <= u.warning ? "warning" : "healthy";
+    if (out.childElementCount) out.append(document.createTextNode(" · "));
+    out.append(part);
+  }
+  return out;
+}
+function account() {
+  const u = config.ui,
+    a = config.accounts.find((a) => a.active);
+  $("avatar").textContent =
+    a && u.statusAccount ? "№" + a.id.slice(7) : a ? "GPT" : "+";
+  const who = $("identity");
+  who.replaceChildren(
+    document.createTextNode(
       a
-        ? "5 ч  " + amount(a[300]) + "   ·   7 дн  " + amount(a[10080])
-        : "По коду устройства",
+        ? u.statusAccount
+          ? "Аккаунт №" + a.id.slice(7)
+          : "Аккаунты"
+        : "Войти в ChatGPT",
     ),
   );
+  if (!a) who.append(el("small", "", "По коду устройства"));
+  else if (u.status) {
+    if (u.statusAccount) who.append(quota(a));
+    if (u.statusTotals && (u.statusShort || u.statusWeek)) {
+      const line = quota(null, true, true);
+      line.prepend(document.createTextNode("Всего · "));
+      who.append(line);
+    }
+  }
 }
-function settings() {
-  return api("settings");
+function settings(section = "model") {
+  const dlg = $("preferences"),
+    frame = $("panelFrame");
+  if (typeof section !== "string") section = "model";
+  $("returnChat").textContent = "←  Вернуться к агенту";
+  dlg.showModal();
+  const go = () =>
+    frame.contentWindow.postMessage({ section }, location.origin);
+  if (!frame.getAttribute("src")) {
+    frame.onload = go;
+    frame.src = "/settings#" + token;
+  } else go();
 }
+$("returnChat").onclick = () => $("preferences").close();
+$("preferences").onclose = () => {
+  box.focus();
+  refresh();
+};
 function login() {
   return api("login").then(() => toast("Окно входа открыто."));
 }
 $("account").onclick = () => {
   const items = [heading("Остаток лимитов")];
-  const avg = (k) => {
-    const a = config.accounts.map((v) => v[k]).filter(Number.isFinite);
-    return a.length
-      ? Math.round((a.reduce((x, y) => x + y, 0) / a.length) * 10) / 10
-      : null;
-  };
-  for (const a of [
-    ...config.accounts,
-    { id: "all", 300: avg(300), 10080: avg(10080) },
-  ]) {
-    const r = el(
+  for (const a of config.accounts) {
+    const row = el(
       "div",
       "quota",
-      a.id === "all"
-        ? "Все аккаунты"
-        : "Аккаунт №" +
-            a.id.slice(7) +
-            (a.active ? "   ·   Активен" : a.limited ? "   ·   Пауза" : ""),
+      "Аккаунт №" +
+        a.id.slice(7) +
+        (a.active ? "   ·   Активен" : a.limited ? "   ·   Пауза" : ""),
     );
-    r.append(
-      el(
-        "small",
-        "",
-        "5 ч  " + amount(a[300]) + "   ·   7 дн  " + amount(a[10080]),
-      ),
-    );
-    items.push(r);
+    row.append(quota(a));
+    items.push(row);
+  }
+  if (config.ui.statusTotals) {
+    const row = el("div", "quota", "Все аккаунты");
+    row.append(quota(null, true));
+    items.push(row);
   }
   pop($("account"), [
     ...items,
@@ -425,14 +621,14 @@ $("account").onclick = () => {
       setTimeout(refresh, 2800);
     }),
     option("plus", "Добавить аккаунт", login),
-    option("settings", "Управление аккаунтами", settings),
+    option("settings", "Управление аккаунтами", () => settings("accounts")),
   ]);
 };
 $("settings").onclick = settings;
 function paths() {
   return [
     ...new Set(
-      [folder, ...config.paths, ...list.map((x) => x.folder)].filter(Boolean),
+      [...config.paths, folder, ...list.map((x) => x.folder)].filter(Boolean),
     ),
   ];
 }
@@ -457,14 +653,56 @@ function library() {
       path === folder ? "active" : "",
     );
     b.title = path;
+    if (addon("sidebar")) {
+      const pinned = config.paths.includes(path);
+      if (pinned) b.append(icon("pin"));
+      setContext(b, () =>
+        pop(b, [
+          option("pin", pinned ? "Открепить проект" : "Закрепить проект", () =>
+            saveChoice("projectPin", path, !pinned),
+          ),
+          option("copy", "Копировать путь", () => copy(path)),
+        ]),
+      );
+    }
     folders.append(b);
   }
   if (!folders.childElementCount)
     folders.append(button("folder", "Открыть папку", choose, "choose"));
+  const links = $("savedLinks");
+  links.replaceChildren();
+  if (addon("browser") && config.ui.bookmarks.length) {
+    links.append(heading("Закладки"));
+    for (const url of config.ui.bookmarks) {
+      const link = el("a", "bookmarkLink");
+      link.append(icon("bookmark"), el("span", "cut", new URL(url).hostname));
+      link.href = url;
+      link.title = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      setContext(link, () =>
+        pop(link, [
+          option("trash", "Убрать из закладок", () =>
+            saveChoice("bookmark", url, false),
+          ),
+        ]),
+      );
+      links.append(link);
+    }
+  }
   const history = $("history");
   history.replaceChildren();
   for (const pinned of [1, 0]) {
-    const rows = list.filter((x) => x.pinned === pinned);
+    let rows = list.filter((x) => (addon("sidebar") ? x.pinned : 0) === pinned);
+    if (!pinned)
+      rows = rows
+        .sort((a, b) => b.updated - a.updated)
+        .filter(
+          (x, i) =>
+            i < config.ui.recentCount ||
+            x.id === current ||
+            Object.hasOwn(running, x.id),
+        );
     if (pinned && !rows.length) continue;
     history.append(heading(pinned ? "Закреплённые" : "Недавние чаты"));
     for (const row of rows) {
@@ -476,17 +714,19 @@ function library() {
         "recent",
       );
       b.title = row.title;
-      b.append(
-        el(
-          "time",
-          "",
-          Object.hasOwn(running, row.id)
-            ? running[row.id]
-              ? "Ответить"
-              : "•••"
-            : age(row.updated),
-        ),
-      );
+      setContext(b, () => chatMenu(row, wrap));
+      if (config.ui.chatTimes || Object.hasOwn(running, row.id))
+        b.append(
+          el(
+            "time",
+            "",
+            Object.hasOwn(running, row.id)
+              ? running[row.id]
+                ? "Ответить"
+                : "•••"
+              : age(row.updated),
+          ),
+        );
       const more = tool("more", "Действия с чатом", () => chatMenu(row, wrap));
       more.className = "more";
       wrap.append(b, more);
@@ -510,10 +750,26 @@ async function chatMenu(row, anchor) {
     compose();
   }
   pop(anchor, [
-    option("pin", row.pinned ? "Открепить" : "Закрепить", () => change("pin")),
+    ...(addon("sidebar")
+      ? [
+          option("pin", row.pinned ? "Открепить" : "Закрепить", () =>
+            change("pin"),
+          ),
+        ]
+      : []),
     option("new", "Переименовать", async () => {
       const title = await dialog("Название чата", "", "Сохранить", row.title);
       if (typeof title === "string") await change("rename", { title });
+    }),
+    option("code", "Открыть ветку в терминале", async () => {
+      if (
+        await dialog(
+          "Продолжить в ClawGod?",
+          "Откроется независимая ветка этого диалога в терминале со всеми командами клиента.",
+          "Открыть",
+        )
+      )
+        await api("terminal", { id });
     }),
     option("download", "Сохранить как Markdown", async () => {
       const data = await api("read", { id }),
@@ -613,7 +869,6 @@ function newChat(path = "") {
   current = null;
   updated = 0;
   folder = path;
-  mode = path ? "agent" : "chat";
   model = config.model;
   effort = config.effort;
   customModel = customEffort = false;
@@ -633,7 +888,6 @@ async function openChat(id) {
   folder = row.folder;
   model = row.model;
   effort = row.effort;
-  mode = row.mode;
   updated = r.updated;
   messages = r.body;
   restoreDraft();
@@ -652,7 +906,7 @@ async function choose() {
     !(await dialog(
       "Открыть проект?",
       path +
-        "\n\nВыбирайте знакомые папки. Агент сможет читать файлы и выполнять инструменты. Запросы разрешений появятся в чате.",
+        "\n\nОткрывайте только доверенные проекты. ClawGod загружает правила, навыки, хуки и серверы MCP проекта. Они могут выполнять команды.",
       "Открыть",
     ))
   )
@@ -661,7 +915,7 @@ async function choose() {
 }
 $("addFolder").onclick = choose;
 $("project").onclick = () =>
-  pop($("project"), [
+  pop(focused ? $("exitFocus") : $("project"), [
     heading("Новый чат в проекте"),
     option("chat", "Без проекта", () => newChat(), !folder),
     ...paths().map((path) =>
@@ -726,7 +980,7 @@ $("file").onchange = (e) => {
   e.target.value = "";
 };
 document.addEventListener("paste", (e) => {
-  if (!modal.open && e.clipboardData.files.length) {
+  if (!modal.open && config?.ui.paste && e.clipboardData.files.length) {
     e.preventDefault();
     attach(e.clipboardData.files);
   }
@@ -734,7 +988,7 @@ document.addEventListener("paste", (e) => {
 document.addEventListener("dragover", (e) => {
   if (e.dataTransfer.types.includes("Files")) {
     e.preventDefault();
-    $("drop").hidden = false;
+    $("drop").hidden = !config?.ui.drop;
   }
 });
 document.addEventListener("dragleave", (e) => {
@@ -743,7 +997,7 @@ document.addEventListener("dragleave", (e) => {
 document.addEventListener("drop", (e) => {
   e.preventDefault();
   $("drop").hidden = true;
-  if (!modal.open) attach(e.dataTransfer.files);
+  if (!modal.open && config?.ui.drop) attach(e.dataTransfer.files);
 });
 async function copy(text) {
   await navigator.clipboard.writeText(text);
@@ -766,18 +1020,65 @@ function message(m, phase = "") {
   by.append(
     logo,
     el("strong", "", "Claude GPT"),
-    el("span", "", modelName(m.model) + "  ·  " + levels[m.effort]),
+    el(
+      "span",
+      "",
+      config.ui.status
+        ? [
+            config.ui.statusModel && modelName(m.model),
+            config.ui.statusEffort && levels[m.effort],
+            config.ui.statusProject && folder && folderName(folder),
+          ]
+            .filter(Boolean)
+            .join("  ·  ")
+        : "",
+    ),
   );
+  if (m.engine && config.ui.steps) {
+    const e = m.engine;
+    const badge = button(
+      null,
+      "Code Mode",
+      () =>
+        pop(badge, [
+          heading("ClawGod · Только Code Mode"),
+          el(
+            "div",
+            "engineInfo",
+            "Инструменты · " +
+              e.tools +
+              "  /  Навыки · " +
+              e.skills +
+              "  /  Плагины · " +
+              e.plugins +
+              "  /  MCP · " +
+              e.mcp,
+          ),
+          option("settings", "Управление плагинами", () => settings("plugins")),
+          ...e.commands.map((c) =>
+            option("code", "/" + c, () => {
+              box.value = "/" + c + " ";
+              resize();
+              box.focus();
+            }),
+          ),
+        ]),
+      "engineBadge",
+    );
+    by.append(badge);
+  }
   root.append(by);
-  if (m.steps?.length) {
+  if (m.steps?.length && config.ui.steps && config.ui.viewMode !== "focus") {
     const t = el("details", "tools");
+    t.open = config.ui.viewMode === "verbose";
     t.append(el("summary", "", "Действия в проекте · " + m.steps.length));
     for (const s of m.steps)
       t.append(
         el(
           "div",
           "",
-          (s.state === "done" ? "✓ " : s.state === "error" ? "× " : "· ") +
+          (s.parent ? "↳ " : "") +
+            (s.state === "done" ? "✓ " : s.state === "error" ? "× " : "· ") +
             s.name +
             "  " +
             s.label,
@@ -786,7 +1087,10 @@ function message(m, phase = "") {
     root.append(t);
   }
   const md = el("div", "markdown");
-  md.innerHTML = m.html || "";
+  if (config.ui.raw) {
+    md.textContent = m.text;
+    md.style.whiteSpace = "pre-wrap";
+  } else md.innerHTML = m.html || "";
   for (const pre of md.querySelectorAll("pre")) {
     const wrap = el("div", "snippet"),
       head = el(
@@ -803,6 +1107,16 @@ function message(m, phase = "") {
   if (phase) root.append(el("div", "phase", phase));
   else {
     const a = el("div", "msgActions");
+    const u = config.ui,
+      info = [];
+    if (u.duration && m.seconds != null) info.push(m.seconds + " с");
+    if (u.usage && m.tokens)
+      info.push(m.tokens.toLocaleString("ru-RU") + " ток.");
+    if (u.status && u.statusContext && m.tokens)
+      info.push(
+        "Контекст ≈ " + Math.round((m.tokens / u.contextWindow) * 100) + "%",
+      );
+    if (info.length) a.append(el("small", "", info.join(" · ")));
     if (m.text) a.append(tool("copy", "Копировать ответ", () => copy(m.text)));
     a.append(
       tool("new", "Вернуть запрос в поле ввода", () => {
@@ -832,12 +1146,75 @@ function approval(prompt) {
   if (pane.dataset.id === prompt.id) return;
   pane.hidden = false;
   pane.dataset.id = prompt.id;
+  const answerFields = [];
   async function decide(allow) {
-    await api("allow", { id: current, request: prompt.id, allow });
+    const answers = Object.fromEntries(
+      answerFields.map(([key, read]) => [key, read()]),
+    );
+    await api("allow", { id: current, request: prompt.id, allow, answers });
     pane.hidden = true;
   }
+  if (prompt.questions?.length) {
+    pane.replaceChildren(el("b", "", "Вопрос от ClawGod"));
+    for (const [index, q] of prompt.questions.entries()) {
+      const field = el("fieldset");
+      field.append(el("legend", "", q.question));
+      for (const opt of q.options || []) {
+        const label = el("label"),
+          radio = el("input");
+        radio.type = q.multiSelect ? "checkbox" : "radio";
+        radio.name = "q" + index;
+        radio.value = opt.label;
+        label.append(
+          radio,
+          el(
+            "span",
+            "",
+            opt.label + (opt.description ? " · " + opt.description : ""),
+          ),
+        );
+        field.append(label);
+      }
+      const custom = el("input");
+      custom.placeholder = "Свой ответ";
+      custom.maxLength = 8000;
+      field.append(custom);
+      pane.append(field);
+      answerFields.push([
+        q.question,
+        () =>
+          custom.value.trim() ||
+          [...field.querySelectorAll("input:checked")]
+            .map((x) => x.value)
+            .join(", "),
+      ]);
+    }
+    pane.append(
+      button(null, "Ответить", () => decide(true), "primary"),
+      button(null, "Пропустить", () => decide(false)),
+    );
+    return;
+  }
   pane.replaceChildren(
-    el("b", "", "Разрешить действие " + prompt.tool + "?"),
+    el(
+      "b",
+      "",
+      "Разрешить действие " +
+        prompt.tool +
+        "?" +
+        (prompt.count > 1 ? " · В очереди " + prompt.count : ""),
+    ),
+    ...(config.ui.permissionHint
+      ? [
+          el(
+            "small",
+            "",
+            ["Write", "Edit"].includes(prompt.tool)
+              ? "ClawGod запрашивает изменение файла. Проверьте путь и содержимое."
+              : "Разрешение действует один раз. Проверьте аргументы команды.",
+          ),
+        ]
+      : []),
     el("pre", "", prompt.details),
     button(null, "Разрешить один раз", () => decide(true), "primary"),
     button(null, "Отклонить", () => decide(false)),
@@ -849,6 +1226,8 @@ async function poll(turn) {
     const r = await api("poll", { id: turn.id, rev });
     if (turn !== job) return;
     if (r.msg) {
+      if (r.prompt && $("preferences").open)
+        $("returnChat").textContent = "Агент ждёт ответа · Вернуться";
       const follow =
         scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 110;
       const prev = $("stream"),
@@ -874,7 +1253,7 @@ async function poll(turn) {
         refresh();
       }
       rev = r.rev;
-      if (follow) bottom();
+      if (follow && config.ui.autoScrollEnabled) bottom();
     }
     turn.fail = 0;
   } catch (e) {
@@ -892,10 +1271,27 @@ async function send() {
   }
   const text = box.value.trim();
   if (!text && !imgs.length) return;
-  if (!imgs.length && ["/settings", "/login", "/new"].includes(text)) {
+  if (
+    !imgs.length &&
+    [
+      "/settings",
+      "/login",
+      "/new",
+      "/focus",
+      "/bookmarks",
+      "/projects",
+      "/plugins",
+      "/gpt-plugins",
+    ].includes(text)
+  ) {
     box.value = "";
     resize();
+    if (text === "/plugins" || text === "/gpt-plugins")
+      return settings("plugins");
     if (text === "/new") return newChat();
+    if (text === "/focus") return focusMode(!focused);
+    if (text === "/bookmarks") return bookmarkMenu();
+    if (text === "/projects") return $("project").click();
     return text === "/settings" ? settings() : login();
   }
   if (!config.accounts.length) {
@@ -914,7 +1310,6 @@ async function send() {
       folder,
       model,
       effort,
-      mode,
       text,
       images: user.images,
     });
@@ -945,26 +1340,52 @@ async function send() {
 }
 $("send").onclick = send;
 box.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  if (
+    e.key === "Enter" &&
+    !e.shiftKey &&
+    !e.isComposing &&
+    (!config || config.ui.submit !== "ctrlEnter" || e.ctrlKey)
+  ) {
     e.preventDefault();
     if (!job) send();
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (modal.open || !config) return;
+  if (!config || $("preferences").open) return;
+  if (modal.open) {
+    if (
+      e.key === "Escape" &&
+      config.ui.escape &&
+      $("entry").oninput &&
+      $("entry").value
+    ) {
+      e.preventDefault();
+      $("entry").value = "";
+      $("entry").oninput();
+    }
+    return;
+  }
   if (e.key === "Escape") {
+    if (menu.hidden && focused) focusMode(false);
     hide();
     if (innerWidth <= 780) document.body.classList.add("minimal");
   }
-  if (
-    (e.ctrlKey && ["KeyK", "KeyB", "Comma"].includes(e.code)) ||
-    (e.ctrlKey && e.shiftKey && e.code === "KeyO")
-  ) {
+  const key =
+    (e.ctrlKey ? "Ctrl+" : "") +
+    (e.altKey ? "Alt+" : "") +
+    (e.shiftKey ? "Shift+" : "") +
+    ({ Comma: ",", Backslash: "\\" }[e.code] || e.code.replace(/^Key/, ""));
+  const u = config.ui;
+  const fn = {
+    [u.keySearch]: search,
+    [u.keyNew]: () => newChat(),
+    [u.keySettings]: settings,
+    [u.keySidebar]: toggle,
+    [u.keyFocus]: () => focusMode(!focused),
+  }[key];
+  if (fn && !e.metaKey) {
     e.preventDefault();
-    if (e.code === "KeyK") search();
-    else if (e.code === "KeyB") toggle();
-    else if (e.code === "Comma") settings();
-    else newChat();
+    fn();
   }
 });
 window.addEventListener("beforeunload", (e) => {
@@ -983,11 +1404,24 @@ async function refresh() {
   if (!config) return;
   const p = await api("prefs");
   if (p.theme !== config.theme) theme = null;
-  const changed = JSON.stringify(p.paths) !== JSON.stringify(config.paths);
+  const changed =
+    JSON.stringify([p.paths, p.ui]) !==
+    JSON.stringify([config.paths, config.ui]);
+  const focusChanged = p.ui.viewMode !== config.ui.viewMode;
   Object.assign(config, p);
   account();
   applyTheme();
-  if (changed) library();
+  if (changed) {
+    if (focusChanged)
+      focusMode(config.ui.viewMode === "focus" && addon("focus"));
+    library();
+    compose();
+    if (current && !job) {
+      const top = scroll.scrollTop;
+      thread.replaceChildren(...messages.map((m) => message(m)));
+      scroll.scrollTop = top;
+    }
+  }
   if (!current && !loading) {
     if (!customModel) model = config.model;
     if (!customEffort) effort = config.effort;
@@ -1001,16 +1435,39 @@ async function init() {
   applyTheme();
   account();
   newChat();
+  if (config.ui.resumeLast && list.length)
+    await openChat([...list].sort((a, b) => b.updated - a.updated)[0].id);
+  if (config.ui.viewMode === "focus" && addon("focus")) focusMode(true);
+  if (config.startup === "--projects") $("project").click();
+  if (config.startup === "--bookmarks") bookmarkMenu();
   if (config.accounts.some((a) => a[300] == null && a[10080] == null))
     setTimeout(refresh, 3800);
   setInterval(async () => {
-    if (!Object.keys(running).some((id) => id !== current)) return;
+    if (!current && !list.length) return;
     const before = stamp,
       r = await api("jobs");
     if (before !== stamp || loading) return;
     for (const id of Object.keys(running)) {
-      if (id !== current && r.jobs[id] && !running[id])
+      if (id !== current && config.ui.notifyDone && !(id in r.jobs))
+        toast(
+          "Готово · " + (list.find((x) => x.id === id)?.title || "Другой чат"),
+        );
+      if (
+        config.ui.notifyPermission &&
+        id !== current &&
+        r.jobs[id] &&
+        !running[id]
+      )
         toast("В другом чате требуется разрешение.");
+    }
+    if (
+      !job &&
+      current &&
+      (Object.hasOwn(r.jobs, current) ||
+        r.history.find((x) => x.id === current)?.updated > updated)
+    ) {
+      list = r.history;
+      await openChat(current);
     }
     if (JSON.stringify(running) !== JSON.stringify(r.jobs)) {
       running = r.jobs;
@@ -1022,7 +1479,7 @@ async function init() {
   setInterval(
     () =>
       refresh().catch(() => toast("Чат отключён. Откройте Claude GPT заново.")),
-    30000,
+    4000,
   );
 }
 init().catch(() => toast("Запустите claude-gpt-chat в PowerShell заново."));

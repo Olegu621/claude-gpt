@@ -16,7 +16,7 @@ using System.Windows.Markup;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Claude GPT Setup")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 [assembly: AssemblyProduct("Claude GPT")]
 [assembly: AssemblyCompany("Olegu621")]
 

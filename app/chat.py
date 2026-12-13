@@ -1,6 +1,7 @@
 """Claude GPT desktop chat for Windows. The browser only talks to this loopback service."""
 
 import base64
+import hashlib
 import html
 import importlib.util
 import json
@@ -32,6 +33,7 @@ MODELS = panel.FIELDS["model"]["options"]
 EFFORTS = panel.FIELDS["effortLevel"]["options"]
 LOCK = panel.LOCK
 JOBS = {}
+SESSIONS = {}
 PROJECTS = set()
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 PROXY_LOCK = threading.Lock()
@@ -95,10 +97,33 @@ def new_session():
     return str(uuid.uuid4())
 
 
+def runtime():
+    return panel.values(panel.read(panel.PROFILE), panel.read(panel.PREFS))
+
+
 def preferences():
     prefs = panel.read(panel.PREFS)
     v = panel.values(panel.read(panel.PROFILE), prefs)
     paths = v["ui.projects"] if v["ui.sidebar"] and not v["ui.pause"] else []
+    ui = {
+        k[3:]: value
+        for k, value in v.items()
+        if k.startswith("ui.")
+        and k not in ("ui.instructions", "ui.projects", "ui.bookmarks", "ui.pins")
+    }
+    ui.update(
+        {
+            k: v[k]
+            for k in (
+                "autoScrollEnabled",
+                "viewMode",
+                "prefersReducedMotion",
+                "permissions.defaultMode",
+            )
+        }
+    )
+    ui["contextWindow"] = v["env.CLAUDE_CODE_MAX_CONTEXT_TOKENS"]
+    ui["bookmarks"] = v["ui.bookmarks"] if v["ui.browser"] and not v["ui.pause"] else []
     PROJECTS.update(paths)
     if v["ui.refresh"] and (ROOT / ".venv/Scripts/pythonw.exe").is_file():
         cache = panel.read(ROOT / "claude-gpt-dev/account-limits.json")
@@ -108,6 +133,7 @@ def preferences():
         "model": v["model"],
         "effort": v["effortLevel"],
         "theme": v["ui.theme"],
+        "ui": ui,
         "paths": paths,
         "accounts": panel.accounts(),
         "models": MODELS,
@@ -198,7 +224,12 @@ def ensure_proxy():
             raise ValueError("Прокси не запустился. Проверьте LiteLLM и порт 4000.")
 
 
-def command(d):
+def command(d, *, terminal=False):
+    v = runtime()
+    requested = v["permissions.defaultMode"]
+    permission = (
+        requested if requested in ("plan", "acceptEdits", "dontAsk") else "manual"
+    )
     env = os.environ.copy()
     aot = ROOT / "aot/claude.aot.exe"
     bun = HOME / ".bun/bin/bun.exe"
@@ -222,34 +253,73 @@ def command(d):
     ):
         env.pop(k, None)
     env.update(PYTHONUTF8="1", CLAUDE_CODE_MAX_RETRIES="1")
-    env.setdefault("CLAUDE_CONFIG_DIR", str(STORE / "sessions"))
+    isolated = STORE / "sessions"
+    # Preserve pre-1.3 transcripts. New agents share ClawGod's regular settings,
+    # MCP configuration, memory and skills with the terminal.
+    uuid.UUID(d["id"])
+    if not d["resume"] and d.get("body") and len(d["body"]) > 1:
+        # A first turn interrupted before the first assistant event can
+        # already have a native transcript. Reusing its ID as new fails.
+        config = Path(env.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
+        if next((config / "projects").glob("*/" + d["id"] + ".jsonl"), None):
+            d["resume"] = 1
+    if d["resume"] and next(
+        (isolated / "projects").glob("*/" + d["id"] + ".jsonl"), None
+    ):
+        env.setdefault("CLAUDE_CONFIG_DIR", str(isolated))
     cmd += [
         "--settings",
         str(panel.PROFILE),
-        "--setting-sources",
-        "",
-        "--strict-mcp-config",
-        "--disable-slash-commands",
-        "-p",
-        "--verbose",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--include-partial-messages",
-        "--permission-prompt-tool",
-        "stdio",
         "--permission-mode",
-        "manual",
+        permission,
         "--model",
         d["model"],
         "--effort",
         d["effort"],
     ]
-    if d["mode"] == "chat":
-        cmd += ["--tools", ""]
+    if not terminal:
+        cmd += [
+            "-p",
+            "--verbose",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--permission-prompt-tool",
+            "stdio",
+        ]
+        if v["ui.stream"]:
+            cmd.append("--include-partial-messages")
+    if permission == "plan":
+        cmd += [
+            "--setting-sources",
+            "",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+            "--tools",
+            "Read,Glob,Grep",
+        ]
     else:
-        cmd += ["--tools", "Read,Glob,Grep,Edit,Write,Bash,PowerShell,TodoWrite"]
+        commands = ROOT / "gpt-commands"
+        if commands.is_dir():
+            cmd += ["--add-dir", str(commands)]
+        cmd += panel.engine["plugin_args"](ROOT)
+        # Keep ClawGod's native tool registry, including future tools.
+        excluded = []
+        if not v["ui.agentEdit"]:
+            excluded += ["Edit", "Write", "NotebookEdit"]
+        if v["ui.agentShell"] not in ("bash", "both"):
+            excluded.append("Bash")
+        if v["ui.agentShell"] not in ("powershell", "both"):
+            excluded.append("PowerShell")
+        if not v["ui.agentTodo"]:
+            excluded += ["TodoWrite", "TaskCreate", "TaskUpdate"]
+        if excluded:
+            cmd += ["--disallowedTools", ",".join(excluded)]
+    if not terminal and v["ui.maxTurns"]:
+        cmd += ["--max-turns", str(v["ui.maxTurns"])]
+    if terminal and d["resume"]:
+        cmd += ["--fork-session"]
     cmd += ["--resume" if d["resume"] else "--session-id", d["id"]]
     return cmd, env
 
@@ -269,14 +339,19 @@ class Turn:
         self.rev = 0
         self.prompt = None
         self.control = None
+        self.waiting = {}
+        self.tasks = {}
         self.proc = None
         self.stopped = False
+        self.parent = None
         self.phase = "Подключение"
         self.last = 0
         self.buffer = ""
         self.blocks = []
         self.received = False
         self.finished = False
+        self.started = time.monotonic()
+        self.sound = runtime()["ui.sound"]
 
     def send(self, value):
         self.proc.stdin.write(json.dumps(value).encode() + b"\n")
@@ -285,13 +360,55 @@ class Turn:
     def update(self):
         self.rev += 1
 
-    def decide(self, key, allow):
+    def next_prompt(self):
+        self.prompt = self.control = None
+        if self.waiting:
+            key = next(iter(self.waiting))
+            self.control = self.waiting[key]
+            tool = self.control.get("tool_name", "")
+            args = self.control.get("input") or {}
+            self.prompt = {
+                "id": key,
+                "tool": tool,
+                "details": clean(json.dumps(args, indent=2, ensure_ascii=False)),
+                "count": len(self.waiting),
+            }
+            if tool == "AskUserQuestion" and isinstance(args.get("questions"), list):
+                self.prompt["questions"] = args["questions"]
+            self.phase = (
+                "Вопрос агента"
+                if self.prompt.get("questions")
+                else "Требуется разрешение"
+            )
+            self.last = time.monotonic()
+        self.update()
+
+    def decide(self, key, allow, answers=None):
         if not self.prompt or self.prompt["id"] != key:
             raise ValueError("Запрос уже закрыт.")
         if allow:
-            result = {"behavior": "allow", "updatedInput": self.control["input"]}
+            args = self.control["input"]
+            if self.prompt.get("questions"):
+                keys = [q["question"] for q in self.prompt["questions"]]
+                if (
+                    not isinstance(answers, dict)
+                    or set(answers) != set(keys)
+                    or not all(
+                        isinstance(a, str) and a.strip() and len(a) <= 10000
+                        for a in answers.values()
+                    )
+                ):
+                    raise ValueError("Ответьте на все вопросы агента.")
+                args = {**args, "answers": answers}
+            result = {"behavior": "allow", "updatedInput": args}
         else:
             result = {"behavior": "deny", "message": "Пользователь отклонил действие."}
+        self.respond(key, result)
+        self.waiting.pop(key)
+        self.phase = "Выполняю" if allow else "Действие отклонено"
+        self.next_prompt()
+
+    def respond(self, key, result):
         self.send(
             {
                 "type": "control_response",
@@ -302,9 +419,6 @@ class Turn:
                 },
             }
         )
-        self.prompt = self.control = None
-        self.phase = "Выполняю" if allow else "Действие отклонено"
-        self.update()
 
     def stop(self):
         self.stopped = True
@@ -321,6 +435,7 @@ class Turn:
                         "request": {"subtype": "interrupt"},
                     }
                 )
+                proc.stdin.close()
             except (OSError, ValueError):
                 pass
 
@@ -338,7 +453,17 @@ class Turn:
         label = next(
             (
                 arg[k]
-                for k in ("file_path", "command", "pattern", "description")
+                for k in (
+                    "file_path",
+                    "command",
+                    "description",
+                    "pattern",
+                    "skill",
+                    "subject",
+                    "url",
+                    "query",
+                    "path",
+                )
                 if arg.get(k)
             ),
             "",
@@ -348,6 +473,7 @@ class Turn:
                 "id": block.get("id"),
                 "name": tool,
                 "label": clean(label)[:420],
+                "parent": self.parent,
                 "state": "running",
             }
         )
@@ -355,7 +481,15 @@ class Turn:
 
     def consume(self, o):
         kind = o.get("type")
+        self.parent = o.get("parent_tool_use_id")
         if self.stopped:
+            return
+        # Subagent messages belong to their own tools, not to the main answer.
+        if self.parent and kind in ("stream_event", "assistant"):
+            for block in o.get("message", {}).get("content", []):
+                if isinstance(block, dict) and block.get("type") == "tool_use":
+                    self.step(block)
+            self.update()
             return
         if kind == "stream_event":
             e = o.get("event", {})
@@ -372,6 +506,17 @@ class Turn:
                 return
         elif kind == "assistant":
             self.received = True
+            usage = o["message"].get("usage") or {}
+            if usage:
+                self.msg["tokens"] = sum(
+                    usage.get(k) or 0
+                    for k in (
+                        "input_tokens",
+                        "cache_creation_input_tokens",
+                        "cache_read_input_tokens",
+                        "output_tokens",
+                    )
+                )
             for block in o["message"]["content"]:
                 if block.get("type") == "text":
                     self.blocks.append(block["text"])
@@ -385,25 +530,75 @@ class Turn:
                     for step in self.msg["steps"]:
                         if step["id"] == block["tool_use_id"]:
                             step["state"] = "error" if block.get("is_error") else "done"
+        elif kind == "control_cancel_request":
+            self.waiting.pop(o.get("request_id"), None)
+            self.phase = "Работаю с проектом"
+            self.next_prompt()
         elif kind == "control_request":
             r = o["request"]
-            self.control = r
-            self.prompt = {
-                "id": o["request_id"],
-                "tool": r.get("tool_name", ""),
-                "details": clean(
-                    json.dumps(r.get("input", {}), indent=2, ensure_ascii=False)
-                ),
-            }
-            if r.get("subtype") != "can_use_tool" or self.data["mode"] != "agent":
-                self.decide(o["request_id"], False)
+            key = o["request_id"]
+            if r.get("subtype") != "can_use_tool":
+                self.respond(
+                    key,
+                    {
+                        "behavior": "deny",
+                        "message": "Действие недоступно в этом режиме.",
+                    },
+                )
             else:
-                self.phase = "Требуется разрешение"
-                self.last = time.monotonic()
+                self.waiting[key] = r
+                if not self.prompt:
+                    self.next_prompt()
+                else:
+                    self.prompt["count"] = len(self.waiting)
+        elif kind == "tool_progress":
+            self.phase = (
+                clean(o.get("tool_name", "Инструмент"))
+                + " · "
+                + str(int(o.get("elapsed_time_seconds") or 0))
+                + " с"
+            )
+        elif kind == "system" and o.get("subtype") in (
+            "task_started",
+            "task_progress",
+            "task_notification",
+        ):
+            key = o.get("task_id")
+            if key not in self.tasks:
+                self.tasks[key] = {
+                    "name": "Задача",
+                    "label": "",
+                    "id": key,
+                    "state": "running",
+                }
+                self.msg["steps"].append(self.tasks[key])
+            task = self.tasks[key]
+            task["label"] = clean(
+                o.get("description") or o.get("summary") or task["label"]
+            )[:420]
+            if o["subtype"] == "task_notification":
+                task["state"] = "done" if o.get("status") == "completed" else "error"
+        elif kind == "system" and o.get("subtype") == "compact_boundary":
+            self.msg["steps"].append(
+                {"name": "Контекст", "label": "Диалог сжат", "state": "done"}
+            )
         elif kind == "result":
             self.finished = True
+            self.msg["seconds"] = round(time.monotonic() - self.started, 1)
+            if not self.msg.get("tokens") and o.get("usage"):
+                self.msg["tokens"] = sum(
+                    o["usage"].get(k) or 0
+                    for k in (
+                        "input_tokens",
+                        "cache_creation_input_tokens",
+                        "cache_read_input_tokens",
+                        "output_tokens",
+                    )
+                )
             if o.get("is_error") or o.get("subtype") != "success":
                 detail = o.get("result") or " ".join(map(str, o.get("errors", [])))
+                if o.get("subtype") == "error_max_turns":
+                    detail = "Достигнут лимит шагов агента. Продолжите в следующем сообщении или измените лимит в /settings."
                 self.msg["error"] = (
                     clean(detail)[:700] or "Клиент завершил запрос с ошибкой."
                 )
@@ -412,51 +607,52 @@ class Turn:
             elif not self.msg["text"]:
                 self.msg["text"] = clean(o.get("result", ""))
         elif kind == "system" and o.get("subtype") == "init":
+            self.msg["engine"] = {
+                "tools": len(o.get("tools") or []),
+                "skills": len(o.get("skills") or []),
+                "plugins": len(o.get("plugins") or []),
+                "mcp": sum(
+                    m.get("status") == "connected" for m in o.get("mcp_servers", [])
+                ),
+                "commands": [
+                    c
+                    for c in o.get("slash_commands", [])
+                    if isinstance(c, str) and re.fullmatch(r"[a-zA-Z0-9_:.\-]+", c)
+                ],
+            }
             self.phase = "Думаю"
         else:
             return
         self.update()
 
     def run(self):
-        d = self.data
         try:
             ensure_proxy()
-            cmd, env = command(d)
             with LOCK:
                 if self.stopped:
+                    self.finish()
                     return
-                self.proc = proc = subprocess.Popen(
-                    cmd,
-                    cwd=d["folder"] or DEFAULT,
-                    env=env,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=HIDDEN,
+                cmd, env = command(self.data)
+                key = self.data["id"]
+                # A session-id becomes --resume after turn one. All other
+                # startup options must match to reuse a live engine.
+                signature = (
+                    tuple(cmd[:-2]),
+                    hashlib.sha256(panel.PROFILE.read_bytes()).digest(),
                 )
-                self.send(
-                    {
-                        "type": "user",
-                        "session_id": d["id"],
-                        "message": {"role": "user", "content": self.parts},
-                        "parent_tool_use_id": None,
-                    }
-                )
-                self.phase = "Запуск модели"
-                self.update()
-            for line in proc.stdout:
+                engine = SESSIONS.get(key)
+                if engine and (
+                    engine.signature != signature or engine.proc.poll() is not None
+                ):
+                    engine.close()
+                    engine = None
+                if not engine:
+                    engine = Session(key, cmd, env, self.data["folder"], signature)
                 try:
-                    o = json.loads(line)
-                except ValueError:
-                    continue
-                with LOCK:
-                    self.consume(o)
-                    if self.finished or self.stopped:
-                        break
-            if not self.finished:
-                self.msg["error"] = (
-                    "Нет ответа от клиента. Проверьте вход и выбранную папку. Если сеанс удалён, создайте новый чат."
-                )
+                    engine.submit(self)
+                except Exception:
+                    engine.close()
+                    raise
         except (
             ValueError,
             RuntimeError,
@@ -465,48 +661,176 @@ class Turn:
             TypeError,
             subprocess.SubprocessError,
         ) as e:
-            self.msg["error"] = (
-                str(e)
-                if type(e) is ValueError and re.match("[А-Я]", str(e))
-                else "Не удалось выполнить запрос. Проверьте установку Claude GPT."
-            )
-        finally:
-            if self.proc:
-                try:
-                    self.proc.stdin.close()
-                    self.proc.wait(timeout=4)
-                except (OSError, subprocess.TimeoutExpired):
-                    if self.proc.poll() is None:
-                        self.proc.kill()
-                self.proc.stdout.close()
             with LOCK:
-                if self.stopped:
-                    self.msg["error"] = "Ответ остановлен."
-                for item in self.msg["steps"]:
-                    if item["state"] == "running":
-                        item["state"] = "ended"
-                d["resume"] = int(
-                    bool(
-                        d["resume"]
-                        or self.received
-                        or self.finished
-                        and not self.msg["error"]
-                    )
+                self.msg["error"] = (
+                    str(e)
+                    if type(e) is ValueError and re.match("[А-Я]", str(e))
+                    else "Не удалось запустить ClawGod. Проверьте установку Claude GPT."
                 )
-                d["body"].append(self.msg)
+                self.finish()
+
+    def finish(self):
+        d = self.data
+        if JOBS.get(d["id"]) is not self:
+            return
+        if self.stopped:
+            self.msg["error"] = "Ответ остановлен."
+        for item in self.msg["steps"]:
+            if item["state"] == "running":
+                item["state"] = "ended"
+        d["resume"] = int(
+            bool(
+                d["resume"] or self.received or self.finished and not self.msg["error"]
+            )
+        )
+        d["body"].append(self.msg)
+        try:
+            store(d)
+        finally:
+            JOBS.pop(d["id"], None)
+        if self.finished and not self.stopped and self.sound and os.name == "nt":
+            import winsound
+
+            try:
+                winsound.MessageBeep()
+            except RuntimeError:
+                pass
+
+
+class Session:
+    """One native stream per conversation. A result ends a turn, not the process."""
+
+    def __init__(self, key, cmd, env, folder, signature):
+        self.key = key
+        self.signature = signature
+        self.turn = None
+        self.idle = None
+        self.engine = None
+        self.bridge = panel.engine["Bridge"](panel.PROFILE)
+        try:
+            self.bridge.apply(env, cmd)
+            self.proc = subprocess.Popen(
+                cmd,
+                cwd=folder or DEFAULT,
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                creationflags=HIDDEN,
+            )
+        except Exception:
+            self.bridge.close()
+            raise
+        SESSIONS[key] = self
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def submit(self, job):
+        if self.idle:
+            self.idle.cancel()
+        job.proc = self.proc
+        self.turn = job
+        if self.engine:
+            job.msg["engine"] = self.engine
+        job.send(
+            {
+                "type": "user",
+                "session_id": self.key,
+                "message": {"role": "user", "content": job.parts},
+                "parent_tool_use_id": None,
+            }
+        )
+        job.phase = "Запуск модели"
+        job.update()
+
+    def expire(self):
+        with LOCK:
+            if not self.turn and SESSIONS.get(self.key) is self:
+                self.close()
+
+    def close(self):
+        if SESSIONS.get(self.key) is self:
+            SESSIONS.pop(self.key)
+        if self.idle:
+            self.idle.cancel()
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
+
+        def reap():
+            try:
+                self.proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+            finally:
+                self.bridge.close()
+
+        threading.Thread(target=reap, daemon=True).start()
+
+    def read(self):
+        try:
+            for line in self.proc.stdout:
                 try:
-                    store(d)
-                finally:
-                    JOBS.pop(d["id"], None)
+                    o = json.loads(line)
+                except ValueError:
+                    continue
+                with LOCK:
+                    if SESSIONS.get(self.key) is not self:
+                        break
+                    job = self.turn
+                    if job is None:
+                        # ClawGod may start a follow-up when a background agent finishes.
+                        if o.get("type") not in (
+                            "assistant",
+                            "control_request",
+                            "stream_event",
+                        ):
+                            continue
+                        if self.key in JOBS:
+                            continue
+                        job = self.turn = JOBS[self.key] = Turn(load(self.key), [])
+                        job.proc = self.proc
+                        if self.engine:
+                            job.msg["engine"] = self.engine
+                        if self.idle:
+                            self.idle.cancel()
+                    if job.stopped:
+                        continue
+                    job.consume(o)
+                    self.engine = job.msg.get("engine")
+                    if job.finished or job.stopped:
+                        self.turn = None
+                        job.finish()
+                        if job.stopped or job.msg["error"]:
+                            break
+                        self.idle = threading.Timer(600, self.expire)
+                        self.idle.daemon = True
+                        self.idle.start()
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+        finally:
+            with LOCK:
+                if SESSIONS.get(self.key) is self:
+                    self.close()
+                if self.turn:
+                    self.turn.msg["error"] = (
+                        "ClawGod завершился до ответа. Проверьте профиль и доступ к проекту."
+                    )
+                    self.turn.finish()
+            self.proc.stdout.close()
 
 
 def start(req):
     key = req.get("id")
-    model, effort, mode = req["model"], req["effort"], req["mode"]
-    if model not in MODELS or effort not in EFFORTS or mode not in ("chat", "agent"):
+    model, effort = req["model"], req["effort"]
+    if model not in MODELS or effort not in EFFORTS:
         raise ValueError("Проверьте параметры чата.")
     if key in JOBS:
         raise ValueError("Дождитесь окончания ответа.")
+    if len(JOBS) >= runtime()["ui.parallelChats"]:
+        raise ValueError(
+            "Достигнут лимит одновременных запросов. Измените его в разделе «Агент проекта»."
+        )
     text = req["text"].strip()
     parts = content(text, req.get("images", []))
     if key:
@@ -526,9 +850,7 @@ def start(req):
         }
     if d["folder"] and not Path(d["folder"]).is_dir():
         raise ValueError("Папка проекта недоступна.")
-    if mode == "agent" and not d["folder"]:
-        raise ValueError("Для агента выберите папку проекта.")
-    d.update(model=model, effort=effort, mode=mode)
+    d.update(model=model, effort=effort, mode="agent")
     d["body"].append({"role": "user", "text": text, "images": req.get("images", [])})
     store(d)
     job = JOBS[d["id"]] = Turn(d, parts)
@@ -537,13 +859,37 @@ def start(req):
 
 
 def action(req):
+    if req.get("panel") is True:
+        return panel.action(req)
     op = req["op"]
     key = req.get("id")
     if op == "init":
-        return dict(history=history(), jobs=running(), **preferences())
+        startup = (
+            sys.argv[1] if sys.argv[1:] in (["--projects"], ["--bookmarks"]) else ""
+        )
+        return dict(startup=startup, history=history(), jobs=running(), **preferences())
     if op == "jobs":
         return {"jobs": running(), "history": history()}
     if op == "prefs":
+        return preferences()
+    if op in ("projectPin", "bookmark"):
+        expected = panel.revision()
+        v = runtime()
+        project = op == "projectPin"
+        if v["ui.pause"] or not v["ui.sidebar" if project else "ui.browser"]:
+            raise ValueError("Дополнение отключено в настройках.")
+        name = "ui.projects" if project else "ui.bookmarks"
+        value = req["value"]
+        old = v[name]
+        if project and value not in PROJECTS and value not in old:
+            raise ValueError("Выберите папку через диалог.")
+        new = [x for x in old if x != value]
+        if req.get("add") is True:
+            new.insert(0, value)
+        if new != old:
+            if not panel.validate(name, new):
+                raise ValueError("Проверьте адрес и количество элементов в избранном.")
+            panel.save({name: new}, expected)
         return preferences()
     if op == "ping":
         return {}
@@ -554,17 +900,6 @@ def action(req):
                 raise ValueError("Выберите локальный каталог.")
             PROJECTS.add(folder)
         return {"folder": folder}
-    if op == "settings":
-        subprocess.Popen(
-            [
-                str(Path(sys.executable).with_name("pythonw.exe")),
-                "-I",
-                str(ROOT / "panel.py"),
-            ],
-            cwd=ROOT,
-            creationflags=HIDDEN,
-        )
-        return {}
     if op in ("refresh", "login"):
         return panel.action(req)
     if op == "start":
@@ -576,6 +911,34 @@ def action(req):
             "busy": key in JOBS,
             "updated": d["updated"],
         }
+    if op == "terminal":
+        if key in JOBS:
+            raise ValueError("Дождитесь окончания действия агента.")
+        d = load(key)
+        if not d["resume"]:
+            raise ValueError("Сначала отправьте сообщение агенту.")
+        cmd, env = command(d, terminal=True)
+        bridge = panel.engine["Bridge"](panel.PROFILE)
+        try:
+            bridge.apply(env, cmd)
+            proc = subprocess.Popen(
+                cmd,
+                cwd=d["folder"] or DEFAULT,
+                env=env,
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
+            )
+        except Exception:
+            bridge.close()
+            raise
+
+        def wait_terminal():
+            try:
+                proc.wait()
+            finally:
+                bridge.close()
+
+        threading.Thread(target=wait_terminal, daemon=False).start()
+        return {}
     if op in ("pin", "rename", "delete"):
         if key in JOBS and op == "delete":
             raise ValueError("Сначала остановите ответ.")
@@ -588,6 +951,8 @@ def action(req):
                     raise ValueError("Введите название чата.")
                 db.execute("UPDATE chats SET title=? WHERE id=?", (title, key))
             else:
+                if key in SESSIONS:
+                    SESSIONS[key].close()
                 db.execute("DELETE FROM chats WHERE id=?", (key,))
         return {"history": history()}
     if op == "find":
@@ -615,7 +980,7 @@ def action(req):
     if op == "stop":
         job.stop()
     elif op == "allow":
-        job.decide(req["request"], req["allow"] is True)
+        job.decide(req["request"], req["allow"] is True, req.get("answers"))
     elif op != "poll":
         raise ValueError("Неизвестная команда.")
     if req.get("rev") == job.rev:
@@ -636,6 +1001,9 @@ class ChatHandler(panel.Handler):
     assets = ROOT / "chat"
     files: ClassVar = {
         "/": ("index.html", "text/html"),
+        "/settings": ("../panel/index.html", "text/html"),
+        "/panel.css": ("../panel/panel.css", "text/css"),
+        "/panel.js": ("../panel/panel.js", "text/javascript"),
         "/chat.css": ("chat.css", "text/css"),
         "/chat.js": ("chat.js", "text/javascript"),
     }
@@ -651,6 +1019,21 @@ def busy():
         return bool(JOBS)
 
 
+def shutdown():
+    with LOCK:
+        sessions = list(SESSIONS.values())
+        for s in sessions:
+            s.close()
+    for s in sessions:
+        try:
+            s.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            s.proc.kill()
+
+
 if __name__ == "__main__":
     init()
-    panel.run(ChatHandler, busy)
+    try:
+        panel.run(ChatHandler, busy)
+    finally:
+        shutdown()

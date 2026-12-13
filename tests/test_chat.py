@@ -21,13 +21,21 @@ class ChatTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         m.STORE = Path(tmp.name)
+        m.ROOT = m.panel.ROOT = m.STORE
+        m.panel.PROFILE = m.STORE / "profile.json"
+        m.panel.PREFS = m.STORE / "prefs.json"
+        m.panel.BACKUP = m.STORE / "undo.json"
+        m.panel.ACCOUNTS = m.STORE / "accounts"
+        m.panel.write(
+            m.panel.PROFILE, json.loads((ROOT / "templates/profile.json").read_bytes())
+        )
         m.DEFAULT = m.STORE / "workspace"
         m.DB = m.STORE / "history.sqlite3"
         m.init()
         self.req = {
             "op": "start",
             "folder": "",
-            "mode": "chat",
+            "mode": "agent",
             "model": m.MODELS[0],
             "effort": "medium",
             "text": "Тестовый запрос",
@@ -57,7 +65,7 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(m.history(), [])
 
     def test_agent_needs_an_approved_folder(self):
-        for folder in ("", str(self.m.STORE)):
+        for folder in (str(self.m.STORE),):
             with self.assertRaises(ValueError):
                 self.m.action({**self.req, "mode": "agent", "folder": folder})
 
@@ -66,9 +74,77 @@ class ChatTests(unittest.TestCase):
         with patch.object(m.shutil, "which", return_value="claude.exe"):
             command, env = m.command(self.session)
         self.assertNotIn(self.req["text"], command)
-        self.assertEqual(command[command.index("--tools") + 1], "")
+        self.assertNotIn("--tools", command)
+        self.assertNotIn("--disable-slash-commands", command)
         self.assertEqual(command[command.index("--permission-mode") + 1], "manual")
         self.assertNotIn("ANTHROPIC_API_KEY", env)
+
+    def test_clawgod_project_settings(self):
+        m = self.m
+        agent = {**self.session, "mode": "agent"}
+
+        def launch(changes):
+            m.panel.save(changes, m.panel.revision())
+            with patch.object(m.shutil, "which", return_value="claude.exe"):
+                return m.command(agent)[0]
+
+        args = launch(
+            {"permissions.defaultMode": "plan", "ui.maxTurns": 8, "ui.stream": False}
+        )
+        self.assertEqual(args[args.index("--tools") + 1], "Read,Glob,Grep")
+        self.assertEqual(args[args.index("--permission-mode") + 1], "plan")
+        self.assertEqual(args[args.index("--max-turns") + 1], "8")
+        self.assertNotIn("--include-partial-messages", args)
+        args = launch(
+            {
+                "permissions.defaultMode": "default",
+                "ui.agentShell": "bash",
+                "ui.agentEdit": False,
+                "ui.agentTodo": False,
+                "ui.stream": True,
+            }
+        )
+        self.assertNotIn("--tools", args)
+        self.assertNotIn("--strict-mcp-config", args)
+        self.assertNotIn("--disable-slash-commands", args)
+        excluded = args[args.index("--disallowedTools") + 1].split(",")
+        self.assertTrue({"Edit", "Write", "PowerShell", "TodoWrite"}.issubset(excluded))
+        self.assertNotIn("Bash", excluded)
+        self.assertIn("--include-partial-messages", args)
+        self.assertEqual(args[args.index("--settings") + 1], str(m.panel.PROFILE))
+
+    def test_parallel_chat_limit(self):
+        m = self.m
+        m.panel.save({"ui.parallelChats": 1}, m.panel.revision())
+        with patch.object(m.threading.Thread, "start"):
+            m.action(self.req)
+            with self.assertRaisesRegex(ValueError, "одновременных"):
+                m.action(self.req)
+
+    def test_favorites_shared_with_settings(self):
+        m = self.m
+        folder = str(m.DEFAULT)
+        url = "https://example.com/"
+        pin = {"op": "projectPin", "value": folder, "add": True}
+        with self.assertRaises(ValueError):
+            m.action(pin)
+        m.PROJECTS.add(folder)
+        self.assertEqual(m.action(pin)["paths"], [folder])
+        m.action({"op": "bookmark", "value": url, "add": True})
+        self.assertEqual(m.panel.state()["values"]["ui.bookmarks"], [url])
+        with self.assertRaises(ValueError):
+            m.action({"op": "bookmark", "value": "file:///local", "add": True})
+        m.panel.save(
+            {"ui.pause": True, "ui.instructions": "private-test-marker"},
+            m.panel.revision(),
+        )
+        data = m.action({"op": "init"})
+        self.assertNotIn("private-test-marker", json.dumps(data))
+        self.assertEqual(data["paths"], [])
+        self.assertEqual(data["ui"]["bookmarks"], [])
+        m.panel.save({"ui.pause": False}, m.panel.revision())
+        self.assertEqual(m.preferences()["ui"]["bookmarks"], [url])
+        self.assertEqual(m.action({**pin, "add": False})["paths"], [])
 
     def test_permission_response(self):
         m = self.m
@@ -96,6 +172,48 @@ class ChatTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             job.decide("r", True)
+
+    def test_questions_and_queued_permissions(self):
+        m = self.m
+        job = m.Turn(self.session, [])
+        job.proc = Mock(stdin=io.BytesIO())
+        for key, name, args in [
+            ("q", "AskUserQuestion", {"questions": [{"question": "Какой цвет?"}]}),
+            ("w", "Write", {"file_path": "demo"}),
+        ]:
+            job.consume(
+                {
+                    "type": "control_request",
+                    "request_id": key,
+                    "request": {
+                        "subtype": "can_use_tool",
+                        "tool_name": name,
+                        "input": args,
+                    },
+                }
+            )
+        self.assertEqual(job.prompt["count"], 2)
+        with self.assertRaises(ValueError):
+            job.decide("q", True, {})
+        job.decide("q", True, {"Какой цвет?": "Зелёный"})
+        self.assertEqual(job.prompt["id"], "w")
+        answer = json.loads(job.proc.stdin.getvalue())["response"]["response"]
+        self.assertEqual(answer["updatedInput"]["answers"], {"Какой цвет?": "Зелёный"})
+        job.consume({"type": "control_cancel_request", "request_id": "w"})
+        self.assertIsNone(job.prompt)
+
+    def test_legacy_chat_continues_as_agent(self):
+        m = self.m
+        with patch.object(m.threading.Thread, "start"):
+            first = m.action({**self.req, "mode": "chat"})
+            key = first["id"]
+            m.JOBS.clear()
+            with m.database() as db:
+                db.execute("UPDATE chats SET mode='chat' WHERE id=?", (key,))
+            m.action({**self.req, "id": key, "updated": first["updated"]})
+            saved = m.load(key)
+            self.assertEqual(saved["mode"], "agent")
+            self.assertEqual(len(saved["body"]), 2)
 
     def test_stream_and_full_message_do_not_duplicate_text(self):
         m = self.m

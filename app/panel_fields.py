@@ -62,7 +62,6 @@ for slot, idx in (("OPUS", 1), ("SONNET", 2), ("HAIKU", 3), ("FABLE", 0)):
     )
 add("routing", "env.ANTHROPIC_SMALL_FAST_MODEL", "Быстрые операции", MODELS[3], MODELS)
 add("routing", "env.CLAUDE_CODE_SUBAGENT_MODEL", "Модель субагентов", MODELS[2], MODELS)
-add("routing", "teammateDefaultModel", "Модель участников команды", MODELS[2], MODELS)
 add(
     "context",
     "env.CLAUDE_CODE_MAX_CONTEXT_TOKENS",
@@ -183,10 +182,10 @@ add("terminal", "defaultShell", "Оболочка для команд !", "bash"
 flags(
     "terminal",
     """
-ui.paste|1|Вставка фото по Ctrl+V|Windows Terminal. Штатное сочетание Alt+V останется доступным.
+ui.paste|1|Вставка фото по Ctrl+V|В чате и Windows Terminal. Штатное сочетание Alt+V в терминале останется доступным.
 prefersReducedMotion|0|Уменьшить анимацию
 terminalProgressBarEnabled|1|Прогресс в панели задач
-autoScrollEnabled|1|Автоматическая прокрутка
+autoScrollEnabled|1|Следовать за ответом при прокрутке
 wheelScrollAccelerationEnabled|1|Ускорение прокрутки
 spinnerTipsEnabled|1|Подсказки во время работы
 syntaxHighlightingDisabled|0|Отключить подсветку синтаксиса
@@ -254,12 +253,11 @@ add(
     "Разрешения при запуске",
     "inherit",
     ["inherit", "default", "plan", "acceptEdits", "dontAsk"],
-    "«Как в лаунчере» сохраняет действующий режим запуска. «Стандартный» запрашивает подтверждение для действий, требующих разрешения.",
+    "В терминале «Как в лаунчере» сохраняет режим запуска. В чате этот вариант и «Стандартный» запрашивают подтверждение при необходимости. «Планирование» оставляет агенту только чтение и поиск.",
 )
 flags(
     "safety",
     """
-permissionExplainerEnabled|1|Объяснять запросы разрешений
 permissions.blockWritesOutsideWorkingDirectories|0|Блокировать запись вне рабочих каталогов
 disableRemoteControl|0|Отключить удалённое управление
 disableAutoMode|0|Отключить автоматический режим
@@ -311,16 +309,16 @@ flags(
 env.DISABLE_AUTOUPDATER|1|Отключить автообновление Claude Code
 """,
 )
-add("plus", "ui.theme", "Оформление меню", "system", ["system", "light", "dark"])
+add("plus", "ui.theme", "Тема чата и настроек", "system", ["system", "light", "dark"])
 add("plus", "ui.density", "Плотность списка", "normal", ["normal", "compact"])
-add("plus", "ui.scale", "Масштаб меню, %", 100, [85, 130])
+add("plus", "ui.scale", "Масштаб окон, %", 100, [85, 130])
 flags(
     "plus",
     """
-ui.pause|0|Приостановить функции Codex++|Сохраняет выбор модулей ниже.
-ui.sidebar|1|Better Sidebar|Закрепляйте избранные разделы кнопкой со звездой.
-ui.focus|1|Focus Mode|Ctrl+Shift+\\ скрывает боковую панель этого окна.
-ui.browser|1|Better Browser|Закладки в меню. Используется обычный браузер Windows.
+ui.pause|0|Приостановить дополнения|Временно скрывает избранное, режим фокуса и закладки. Списки сохраняются.
+ui.sidebar|1|Избранное на боковой панели|В чате нажмите правой кнопкой на проект или диалог. В настройках используйте звезду.
+ui.focus|1|Режим фокуса|Ctrl+Shift+\\ скрывает панели чата. Подведите мышь к левому краю, чтобы показать навигацию.
+ui.browser|1|Общие закладки|Сохраняйте ссылки из ответов через правую кнопку мыши. Ссылки открываются в браузере Windows.
 ui.motion|1|Плавные переходы
 ui.escape|1|Esc очищает поиск
 """,
@@ -328,3 +326,167 @@ ui.escape|1|Esc очищает поиск
 add("plus", "ui.pins", "Закреплённые разделы", [], None)
 add("plus", "ui.projects", "Избранные проекты", [], None)
 add("plus", "ui.bookmarks", "Закладки", [], None)
+
+add(
+    "claw",
+    "env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY",
+    "Параллельные вызовы инструментов",
+    10,
+    [1, 32],
+)
+add(
+    "claw",
+    "env.BASH_DEFAULT_TIMEOUT_MS",
+    "Обычный тайм-аут Bash, мс",
+    120000,
+    [1000, 3600000],
+)
+add(
+    "claw",
+    "env.BASH_MAX_TIMEOUT_MS",
+    "Максимальный тайм-аут Bash, мс",
+    600000,
+    [1000, 7200000],
+)
+add(
+    "claw",
+    "env.BASH_MAX_OUTPUT_LENGTH",
+    "Предел вывода Bash, символов",
+    30000,
+    [1024, 500000],
+)
+add(
+    "claw",
+    "env.MAX_MCP_OUTPUT_TOKENS",
+    "Предел ответа MCP, токенов",
+    25000,
+    [1000, 100000],
+)
+flags(
+    "claw",
+    """
+env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS|0|Отключить фоновые задачи инструментов
+env.CLAUDE_CODE_DISABLE_CRON|0|Отключить задачи по расписанию
+env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE|0|Оставлять заголовок терминала без изменений
+env.CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY|0|Скрыть опросы о качестве
+""",
+)
+add(
+    "agent",
+    "ui.maxTurns",
+    "Максимум шагов агента на запрос",
+    0,
+    [0, 250],
+    "0 оставляет лимит клиента.",
+)
+add("agent", "ui.parallelChats", "Одновременные запросы в чатах", 4, [1, 12])
+add(
+    "agent",
+    "ui.agentShell",
+    "Командные оболочки агента",
+    "both",
+    ["both", "bash", "powershell", "off"],
+    "В режиме планирования запуск команд и правка файлов недоступны.",
+)
+flags(
+    "agent",
+    """
+ui.agentEdit|1|Запись файлов, правка и блокноты|Для работы только на чтение дополнительно отключите обе оболочки или выберите планирование.
+ui.agentTodo|1|Создание и обновление задач
+ui.stream|1|Выводить ответ по мере генерации
+ui.steps|1|Показывать выполненные действия
+ui.permissionHint|1|Пояснения к запросам разрешений
+""",
+)
+add("chat", "ui.chatWidth", "Ширина диалога, пикселей", 760, [500, 1500])
+add("chat", "ui.railWidth", "Ширина боковой панели, пикселей", 257, [206, 380])
+add("chat", "ui.fontSize", "Размер текста, пикселей", 15, [12, 23])
+add(
+    "chat",
+    "ui.recentCount",
+    "Последние чаты в списке",
+    30,
+    [1, 200],
+    "Остальные доступны через поиск.",
+)
+add("chat", "ui.submit", "Отправка сообщения", "enter", ["enter", "ctrlEnter"])
+flags(
+    "chat",
+    """
+ui.welcome|1|Иллюстрация на стартовом экране
+ui.suggestions|1|Подсказки под полем ввода
+ui.hints|1|Подсказки клавиш
+ui.resumeLast|0|Открывать последний диалог при запуске
+ui.chatTimes|1|Время в списке чатов
+ui.raw|0|Ответы простым текстом без Markdown
+ui.wrap|0|Перенос длинных строк кода
+ui.copySelection|0|Копировать выделенный текст ответа|Копирует текст в буфер Windows после выделения мышью.
+ui.clearSelection|0|Убирать выделение после копирования
+ui.drop|1|Перетаскивание картинок
+ui.usage|0|Токены последнего шага
+ui.duration|1|Время генерации под ответом
+ui.progressTitle|1|Ход работы в заголовке окна
+ui.notifyDone|1|Уведомление в чате о готовом ответе в другом диалоге
+ui.notifyPermission|1|Уведомление о запросе разрешения в другом диалоге
+ui.sound|0|Звук Windows по завершении ответа
+""",
+)
+for key, label, default, options in [
+    ("keySearch", "Поиск по чатам", "Ctrl+K", ["Ctrl+K", "Ctrl+F", "Alt+K"]),
+    ("keyNew", "Новый чат", "Ctrl+Shift+O", ["Ctrl+Shift+O", "Ctrl+Alt+N", "Alt+N"]),
+    ("keySidebar", "Боковая панель", "Ctrl+B", ["Ctrl+B", "Alt+B", "Ctrl+Shift+B"]),
+    (
+        "keyFocus",
+        "Режим фокуса",
+        "Ctrl+Shift+\\",
+        ["Ctrl+Shift+\\", "Alt+F", "Ctrl+Shift+F"],
+    ),
+    ("keySettings", "Настройки", "Ctrl+,", ["Ctrl+,", "Alt+,", "Ctrl+Shift+S"]),
+]:
+    add("shortcuts", "ui." + key, label, default, options)
+
+TERMINAL = {
+    "env.MAX_MCP_OUTPUT_TOKENS",
+    "env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE",
+    "env.CLAUDE_CODE_DISABLE_CRON",
+    "env.CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY",
+    "env.MCP_TIMEOUT",
+    "env.MCP_TOOL_TIMEOUT",
+    "diffTool",
+    "externalEditorContext",
+    "autoConnectIde",
+    "autoInstallIdeExtension",
+    "disableBrowserExternalNavigation",
+    "disableMobileSimulatorTools",
+    "disableClaudeAiConnectors",
+    "disableAutoMode",
+    "disableDeepLinkRegistration",
+    "disableRemoteControl",
+    "autoUpdatesChannel",
+    "env.DISABLE_AUTOUPDATER",
+    "env.DISABLE_COST_WARNINGS",
+    "askUserQuestionTimeout",
+    "agentPushNotifEnabled",
+    "inputNeededNotifEnabled",
+    "preferredNotifChannel",
+    "showClearContextOnPlanAccept",
+    "awaySummaryEnabled",
+    "showThinkingSummaries",
+}
+for key, item in FIELDS.items():
+    group = item["group"]
+    if group in ("chat", "agent", "shortcuts"):
+        scope = "Чат"
+    elif group == "plus":
+        scope = "Чат и меню" if key != "ui.pins" else "Меню"
+    elif (
+        group == "terminal"
+        and key
+        not in ("ui.paste", "prefersReducedMotion", "autoScrollEnabled", "viewMode")
+        or group in ("routing", "agents")
+        or key in TERMINAL
+    ):
+        scope = "Терминал"
+    else:
+        scope = "Чат и терминал"
+    item["scope"] = scope
