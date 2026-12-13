@@ -16,7 +16,7 @@ using System.Windows.Markup;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Claude GPT Setup")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 [assembly: AssemblyProduct("Claude GPT")]
 [assembly: AssemblyCompany("Olegu621")]
 
@@ -147,7 +147,7 @@ partial class Setup {
             ready?"Аккаунтов в профиле: "+Count()+". Остаток лимитов отображается внизу терминала.":
             "Вход можно завершить при первом запуске. Для этого понадобится аккаунт ChatGPT с доступом к Codex.",
             ready?"Запустить Claude GPT  ↗":"Открыть вход","Закрыть");
-        Text("FinishNote","Чтобы добавить ещё один аккаунт, введите /login внутри Claude GPT. Для запуска из PowerShell откройте новое окно терминала.");
+        Text("FinishNote","Вставьте скриншот через Ctrl+V в Windows Terminal или используйте Alt+V. Команда /login добавит ещё один аккаунт.");
     }
     void Continue() {
         if(working||authenticating) return;

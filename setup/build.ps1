@@ -31,7 +31,7 @@ try {
       'install.py','requirements.txt','templates/profile.json','setup/configure.py','setup/optional_aot.py',
       'tools/build-local.mjs','tools/patches.json',
       'app/chatgpt/auth_rotator.py','app/claude-gpt-dev/quota_refresh.py','app/claude-gpt-dev/status.cjs',
-      'app/claude_gpt_quota.py','app/config.yaml','app/doctor.py','app/enroll.pyw','app/ensure_proxy.py',
+      'app/claude_gpt_quota.py','app/config.yaml','app/doctor.py','app/enroll.pyw','app/ensure_proxy.py','app/image_paste.py',
       'app/gpt-commands/.claude/skills/login/SKILL.md','app/gpt-commands/.claude/skills/persistent/SKILL.md',
       'app/gpt_cache_optimizer.py','app/gpt_status.py','app/login_hook.py','app/proxy_runner.py',
       'app/start-litellm.ps1','bin/claude-bat.bat','bin/claude-gpt-login.cmd','bin/claude-gpt.cmd'
