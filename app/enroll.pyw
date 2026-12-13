@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
-base = Path(__file__).resolve().parent / "chatgpt"
+base = Path.home() / ".config/litellm/chatgpt"
 slots = base / "accounts"
 status = base / "enroll-status.txt"
 url = "https://auth.openai.com/codex/device"
@@ -106,6 +106,17 @@ def worker(n):
             + str(getattr(e, "status_code", "")),
         )
 
+
+if "--wizard" in sys.argv:
+    # The parent WPF window consumes this private pipe. Never log the device code.
+    def emit(kind, msg=""):
+        print(kind + (" " + msg if kind == "code" else ""), flush=True)
+
+    number = 1
+    while slot(number).exists():
+        number += 1
+    worker(number)
+    sys.exit()
 
 root = tk.Tk()
 root.title(title)

@@ -1,5 +1,6 @@
 """Start the loopback proxy on demand and wait for it to respond."""
 
+import os
 import socket
 import subprocess
 import sys
@@ -28,15 +29,15 @@ def main():
         sock.settimeout(1)
         if sock.connect_ex(("127.0.0.1", 4000)) == 0:
             sys.exit("Port 4000 is busy. Check the existing service.")
+    env = os.environ.copy()
+    for line in (ROOT / "litellm.env").read_text(encoding="utf-8-sig").splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() in {"LITELLM_MASTER_KEY", "LITELLM_HTTP2", "AIOHTTP_KEEPALIVE_TIMEOUT"}:
+            env[key.strip()] = value.strip().strip("'\"")
+    env.update(PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     process = subprocess.Popen(
-        [
-            "powershell.exe",
-            "-NoProfile",
-            "-WindowStyle",
-            "Hidden",
-            "-File",
-            str(ROOT / "start-litellm.ps1"),
-        ],
+        [sys.executable, "-I", str(ROOT / "proxy_runner.py")],
+        env=env,
         cwd=ROOT,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
