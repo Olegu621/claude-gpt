@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Claude GPT • Чат</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23143f36'/%3E%3Cpath d='M8 10l6 6-6 6m9 0h8' stroke='%23b6f8cd' stroke-width='3' fill='none'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/chat.css" />
+    <script defer src="/chat.js"></script>
+  </head>
+  <body>
+    <aside>
+      <div class="brand">
+        <i class="logo" data-icon="logo"></i>Claude GPT<span></span
+        ><button
+          id="collapse"
+          title="Скрыть панель · Ctrl+B"
+          data-icon="side"
+        ></button>
+      </div>
+      <div class="nav">
+        <button id="new" data-icon="new">Новый чат<kbd>Ctrl ⇧ O</kbd></button>
+        <button id="search" data-icon="search">Поиск<kbd>Ctrl K</kbd></button>
+      </div>
+      <div id="library">
+        <div class="heading">
+          Проекты<button
+            id="addFolder"
+            title="Открыть папку проекта"
+            data-icon="folderplus"
+          ></button>
+        </div>
+        <div id="folders"></div>
+        <div id="history"></div>
+      </div>
+      <div class="bottom">
+        <button id="account" title="Аккаунты и лимиты">
+          <b id="avatar"></b><span id="identity"></span
+          ><i data-icon="expand"></i>
+        </button>
+        <button id="settings" title="Открыть настройки" data-icon="settings">
+          Настройки
+        </button>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <button
+          id="expand"
+          data-icon="side"
+          title="Показать панель · Ctrl+B"
+        ></button>
+        <button id="title"></button>
+        <span class="space"></span>
+        <button id="project" title="Папка текущего чата" data-icon="folder">
+          <span>Выбрать проект</span><i data-icon="down"></i>
+        </button>
+        <button id="theme" title="Изменить тему" data-icon="moon"></button>
+      </header>
+      <section id="canvas" class="empty">
+        <div id="messages"><div id="thread"></div></div>
+        <div id="dock">
+          <div id="welcome">
+            <svg id="mark" viewBox="-58 -48 116 96" aria-hidden="true"></svg>
+            <h1>Что сделаем сегодня?</h1>
+          </div>
+          <div id="approval" hidden></div>
+          <div id="composer">
+            <div id="attachments"></div>
+            <textarea
+              id="input"
+              rows="2"
+              placeholder="Напишите задачу или задайте вопрос…"
+              aria-label="Сообщение"
+              maxlength="80000"
+            ></textarea>
+            <div class="toolbar">
+              <button
+                id="attach"
+                title="Добавить изображение · Ctrl+V"
+                data-icon="plus"
+              ></button>
+              <input
+                type="file"
+                id="file"
+                multiple
+                hidden
+                accept="image/png,image/jpeg,image/gif,image/webp"
+              />
+              <button id="model" title="Модель">
+                <span></span><i data-icon="down"></i>
+              </button>
+              <button id="effort" title="Уровень рассуждения">
+                <span></span><i data-icon="down"></i>
+              </button>
+              <span class="space"></span>
+              <button id="mode" title="Режим работы">
+                <i data-icon="chat"></i><span>Чат</span><i data-icon="down"></i>
+              </button>
+              <button
+                id="send"
+                data-icon="up"
+                title="Отправить · Enter"
+                disabled
+              ></button>
+            </div>
+          </div>
+          <div id="suggestions"></div>
+          <div id="hint">
+            Enter — отправить <span>·</span> Shift+Enter — новая строка
+          </div>
+        </div>
+      </section>
+      <div id="drop" hidden>Отпустите, чтобы прикрепить изображение</div>
+    </main>
+    <div id="menu" hidden></div>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="modal">
+      <form method="dialog">
+        <div class="dialogHead">
+          <strong id="caption"></strong
+          ><button
+            id="close"
+            value="cancel"
+            data-icon="x"
+            title="Закрыть"
+            type="button"
+          ></button>
+        </div>
+        <p id="description"></p>
+        <input id="entry" autocomplete="off" />
+        <div id="results"></div>
+        <div id="actions">
+          <button value="cancel" type="button" id="back">Отмена</button
+          ><button value="yes" id="accept">Готово</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

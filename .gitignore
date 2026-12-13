@@ -22,6 +22,8 @@ state.json
 settings.gpt.json
 panel-prefs.json
 panel-undo.json
+history.sqlite3*
+sessions/
 provider.json
 codex-limits.json
 enroll-status.txt

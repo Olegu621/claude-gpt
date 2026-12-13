@@ -151,11 +151,13 @@ partial class Setup {
                 }
             }
             if(makeShortcut){
-                string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Claude GPT.lnk");
+                  bool gui=File.Exists(Chat);
+                  string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),gui?"Claude GPT Chat.lnk":"Claude GPT.lnk");
                 if(!File.Exists(link)){
                     dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
                     dynamic shortcut=shell.CreateShortcut(link);
-                    shortcut.TargetPath=Launcher;shortcut.WorkingDirectory=Home;
+                    shortcut.TargetPath=gui?PythonW:Launcher;shortcut.WorkingDirectory=Home;
+                    if(gui)shortcut.Arguments="-I "+Quote(Chat);
                     shortcut.Description="Claude GPT";
                     string icon=Path.Combine(Root,"ClaudeGPT.ico");
                     if(!File.Exists(icon)){

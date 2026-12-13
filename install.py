@@ -16,6 +16,7 @@ COMMANDS = (
     "claude-gpt.cmd",
     "claude-gpt-login.cmd",
     "claude-gpt-settings.cmd",
+    "claude-gpt-chat.cmd",
     "claude-bat.bat",
 )
 

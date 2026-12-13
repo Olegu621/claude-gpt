@@ -16,6 +16,7 @@ import tomllib
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import ClassVar
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
@@ -520,6 +521,14 @@ def action(req):
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 5
+    assets = ASSETS
+    files: ClassVar = {
+        "/": ("index.html", "text/html"),
+        "/panel.css": ("panel.css", "text/css"),
+        "/panel.js": ("panel.js", "text/javascript"),
+    }
+    limit = 200000
+    dispatch = staticmethod(action)
 
     def log_message(self, *a):
         pass
@@ -539,15 +548,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def do_GET(self):
-        files = {
-            "/": ("index.html", "text/html"),
-            "/panel.css": ("panel.css", "text/css"),
-            "/panel.js": ("panel.js", "text/javascript"),
-        }
+        files = self.files
         if self.headers.get("Host") != self.server.host or self.path not in files:
             return self.reply(404)
         name, kind = files[self.path]
-        self.reply(200, (ASSETS / name).read_bytes(), kind)
+        self.reply(200, (self.assets / name).read_bytes(), kind)
 
     def do_POST(self):
         if (
@@ -559,15 +564,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403)
         try:
             n = int(self.headers.get("Content-Length", 0))
-            if not 0 < n <= 200000:
+            if not 0 < n <= self.limit:
                 return self.reply(413)
             req = json.loads(self.rfile.read(n))
             self.server.last = time.monotonic()
             if req.get("op") == "choose":
-                payload = action(req)
+                payload = self.dispatch(req)
             else:
                 with LOCK:
-                    payload = action(req)
+                    payload = self.dispatch(req)
             self.reply(200, json.dumps(payload, allow_nan=False).encode())
         except (
             ValueError,
@@ -586,8 +591,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, json.dumps({"error": msg}).encode())
 
 
-def run():
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+def run(handler=Handler, busy=lambda: False):
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         server.host = "127.0.0.1:" + str(server.server_port)
         url = "http://" + server.host + "/#" + TOKEN
         for key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
@@ -608,7 +613,7 @@ def run():
             webbrowser.open(url)
         server.last = time.monotonic()
         server.timeout = 2
-        while time.monotonic() - server.last < 180:
+        while time.monotonic() - server.last < 180 or busy():
             server.handle_request()
 
 

@@ -16,7 +16,7 @@ using System.Windows.Markup;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Claude GPT Setup")]
-[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 [assembly: AssemblyProduct("Claude GPT")]
 [assembly: AssemblyCompany("Olegu621")]
 
@@ -25,6 +25,8 @@ partial class Setup {
     static readonly string Root = Path.Combine(Home, @".config\litellm");
     static readonly string Bin = Path.Combine(Home, @".local\bin");
     static readonly string Launcher = Path.Combine(Bin, "claude-gpt.cmd");
+    static readonly string Chat = Path.Combine(Root, "chat.py");
+    static readonly string PythonW = Path.Combine(Root, @".venv\Scripts\pythonw.exe");
     static readonly string Python = Path.Combine(Root, @".venv\Scripts\python.exe");
     static readonly string Slots = Path.Combine(Root, @"chatgpt\accounts");
     static readonly string Profile = Path.Combine(Home, @".claude\settings.gpt.json");
@@ -144,9 +146,9 @@ partial class Setup {
     void Finish() {
         bool ready=Count()>0;
         ShowPage(3,ready?"Всё готово":"Профиль установлен",
-            ready?"Аккаунтов в профиле: "+Count()+". Остаток лимитов отображается внизу терминала.":
+            ready?"Аккаунтов в профиле: "+Count()+". Терминал доступен по команде claude-gpt.":
             "Вход можно завершить при первом запуске. Для этого понадобится аккаунт ChatGPT с доступом к Codex.",
-            ready?"Запустить Claude GPT  ↗":"Открыть вход","Закрыть");
+            ready?(File.Exists(Chat)?"Открыть чат  ↗":"Запустить Claude GPT  ↗"):"Открыть вход","Закрыть");
         Text("FinishNote",(File.Exists(Path.Combine(Root,"panel.py")) ? "Откройте настройки через /settings. " : "")+"Команда /login добавит аккаунт. Вставляйте скриншоты через Ctrl+V в Windows Terminal или Alt+V.");
     }
     void Continue() {
@@ -162,7 +164,9 @@ partial class Setup {
         } else if(page==2) Finish();
         else {
             try {
-                Process.Start(new ProcessStartInfo(Count()>0?Launcher:Path.Combine(Bin,"claude-gpt-login.cmd")){
+                if(Count()>0 && File.Exists(Chat)) Process.Start(new ProcessStartInfo(PythonW,"-I "+Quote(Chat)){
+                    UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Root});
+                else Process.Start(new ProcessStartInfo(Count()>0?Launcher:Path.Combine(Bin,"claude-gpt-login.cmd")){
                     UseShellExecute=true,WorkingDirectory=Home});
                 win.Close();
             } catch { Text("FinishNote","Не удалось открыть приложение. Запустите claude-gpt из нового окна PowerShell."); }

@@ -1,1 +1,2 @@
 litellm[proxy]==1.111.0
+markdown-it-py>=3,<5
