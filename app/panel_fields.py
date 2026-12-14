@@ -391,7 +391,7 @@ add(
 flags(
     "agent",
     """
-ui.agentEdit|1|Запись файлов, правка и блокноты|Для работы только на чтение дополнительно отключите обе оболочки или выберите планирование.
+ui.agentEdit|1|Запись файлов, правка и блокноты|Управляет Edit, Write и NotebookEdit. Оболочки и плагины могут менять файлы отдельно. Для чтения и поиска выберите планирование.
 ui.agentTodo|1|Создание и обновление задач
 ui.stream|1|Выводить ответ по мере генерации
 ui.steps|1|Показывать выполненные действия
@@ -475,7 +475,9 @@ TERMINAL = {
 }
 for key, item in FIELDS.items():
     group = item["group"]
-    if group in ("chat", "agent", "shortcuts"):
+    if key in ("ui.agentEdit", "ui.agentTodo", "ui.agentShell"):
+        scope = "Чат и терминал"
+    elif group in ("chat", "agent", "shortcuts"):
         scope = "Чат"
     elif group == "plus":
         scope = "Чат и меню" if key != "ui.pins" else "Меню"

@@ -156,6 +156,63 @@ def plugin_args(root):
     ]
 
 
+def tool_args(root, values, plan, *, terminal=False):
+    """Use one native ClawGod tool policy in chat, forks and PowerShell."""
+    args = []
+    commands = root / "gpt-commands"
+    if commands.is_dir() and (terminal or not plan):
+        args += ["--add-dir", str(commands)]
+    if plan:
+        # ClawGod classifies --add-dir skills (including /settings) as project
+        # commands. The GUI handles them locally without loading those skills.
+        args += [
+            "--setting-sources",
+            "project" if terminal else "",
+            "--strict-mcp-config",
+        ]
+        if not terminal:
+            args.append("--disable-slash-commands")
+        return [*args, "--tools", "Read,Glob,Grep"]
+    args += plugin_args(root)
+    excluded = []
+    if not values.get("ui.agentEdit", True):
+        excluded += ["Edit", "Write", "NotebookEdit"]
+    shell = values.get("ui.agentShell", "both")
+    if shell not in ("bash", "both"):
+        excluded.append("Bash")
+    if shell not in ("powershell", "both"):
+        excluded.append("PowerShell")
+    if not values.get("ui.agentTodo", True):
+        excluded += ["TodoWrite", "TaskCreate", "TaskUpdate"]
+    if excluded:
+        args += ["--disallowedTools", ",".join(excluded)]
+    return args
+
+
+def terminal_args(root, profile, args):
+    data = json.loads(profile.read_bytes())
+    prefs = root / "panel-prefs.json"
+    values = {}
+    if prefs.is_file():
+        values = {"ui." + k: v for k, v in json.loads(prefs.read_bytes()).items()}
+    mode = data.get("permissions", {}).get("defaultMode")
+    explicit = False
+    for i, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg == "--permission-mode" and i + 1 < len(args):
+            mode, explicit = args[i + 1], True
+        elif arg.startswith("--permission-mode="):
+            mode, explicit = arg.split("=", 1)[1], True
+    plan = mode == "plan"
+    flags = tool_args(root, values, plan, terminal=True)
+    # End variadic tool arguments before a possible positional user prompt.
+    flags += ["--settings", str(profile)]
+    if plan and not explicit:
+        flags += ["--permission-mode", "plan"]
+    return [*flags, *args], plan
+
+
 class Bridge:
     def __init__(self, profile=PROFILE):
         self.profile = profile
@@ -222,16 +279,10 @@ def terminal(args):
         env["CLAUDE_CODE_EXECPATH"] = str(local / "claude.aot.orig.exe")
     else:
         cmd = [shutil.which("clawgod") or shutil.which("claude") or "claude"]
+    flags, _ = terminal_args(ROOT, PROFILE, args)
+    cmd += flags
     bridge = Bridge()
     try:
-        cmd += [
-            "--settings",
-            str(PROFILE),
-            "--add-dir",
-            str(ROOT / "gpt-commands"),
-            *plugin_args(ROOT),
-            *args,
-        ]
         bridge.apply(env, cmd)
         return subprocess.call(cmd, env=env)
     finally:

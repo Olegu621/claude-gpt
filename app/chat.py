@@ -290,32 +290,7 @@ def command(d, *, terminal=False):
         ]
         if v["ui.stream"]:
             cmd.append("--include-partial-messages")
-    if permission == "plan":
-        cmd += [
-            "--setting-sources",
-            "",
-            "--strict-mcp-config",
-            "--disable-slash-commands",
-            "--tools",
-            "Read,Glob,Grep",
-        ]
-    else:
-        commands = ROOT / "gpt-commands"
-        if commands.is_dir():
-            cmd += ["--add-dir", str(commands)]
-        cmd += panel.engine["plugin_args"](ROOT)
-        # Keep ClawGod's native tool registry, including future tools.
-        excluded = []
-        if not v["ui.agentEdit"]:
-            excluded += ["Edit", "Write", "NotebookEdit"]
-        if v["ui.agentShell"] not in ("bash", "both"):
-            excluded.append("Bash")
-        if v["ui.agentShell"] not in ("powershell", "both"):
-            excluded.append("PowerShell")
-        if not v["ui.agentTodo"]:
-            excluded += ["TodoWrite", "TaskCreate", "TaskUpdate"]
-        if excluded:
-            cmd += ["--disallowedTools", ",".join(excluded)]
+    cmd += panel.engine["tool_args"](ROOT, v, permission == "plan", terminal=terminal)
     if not terminal and v["ui.maxTurns"]:
         cmd += ["--max-turns", str(v["ui.maxTurns"])]
     if terminal and d["resume"]:

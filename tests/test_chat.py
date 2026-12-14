@@ -113,6 +113,50 @@ class ChatTests(unittest.TestCase):
         self.assertIn("--include-partial-messages", args)
         self.assertEqual(args[args.index("--settings") + 1], str(m.panel.PROFILE))
 
+    def test_terminal_and_chat_use_the_same_tool_selection(self):
+        m = self.m
+        p = m.panel
+        p.PREFS = m.ROOT / "panel-prefs.json"
+        terminal_args = p.engine["terminal_args"]
+        (m.ROOT / "gpt-commands").mkdir()
+        for shell in ("both", "bash", "powershell", "off"):
+            changes = {
+                "ui.agentEdit": False,
+                "ui.agentShell": shell,
+                "ui.agentTodo": False,
+            }
+            p.save(changes, p.revision())
+            for key in changes:
+                self.assertEqual(p.FIELDS[key]["scope"], "Чат и терминал")
+            cli, plan = terminal_args(m.ROOT, p.PROFILE, ["задача"])
+            self.assertFalse(plan)
+            self.assertEqual(cli[-1], "задача")
+            with patch.object(m.shutil, "which", return_value="claude.exe"):
+                chat, _ = m.command(self.session)
+            for args in (cli, chat):
+                block = args[args.index("--disallowedTools") + 1].split(",")
+                self.assertIn("Write", block)
+                self.assertIn("TaskCreate", block)
+                self.assertEqual("Bash" in block, shell in ("powershell", "off"))
+                self.assertEqual("PowerShell" in block, shell in ("bash", "off"))
+
+    def test_terminal_plan_keeps_local_commands(self):
+        m = self.m
+        p = m.panel
+        (m.ROOT / "gpt-commands").mkdir()
+        flags = p.engine["terminal_args"]
+        for args in (["--permission-mode", "plan"], ["--permission-mode=plan"], []):
+            if not args:
+                p.save({"permissions.defaultMode": "plan"}, p.revision())
+            cli, plan = flags(m.ROOT, p.PROFILE, args)
+            self.assertTrue(plan)
+            self.assertIn("--strict-mcp-config", cli)
+            self.assertEqual(cli[cli.index("--setting-sources") + 1], "project")
+            self.assertIn("--add-dir", cli)
+            self.assertNotIn("--disable-slash-commands", cli)
+            self.assertEqual(cli[cli.index("--tools") + 1], "Read,Glob,Grep")
+            self.assertEqual(sum(a.startswith("--permission-mode") for a in cli), 1)
+
     def test_parallel_chat_limit(self):
         m = self.m
         m.panel.save({"ui.parallelChats": 1}, m.panel.revision())
