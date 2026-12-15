@@ -29,10 +29,16 @@ test("only codemode visible; native calls pause and resume the same script", asy
   });
   mock.listen(0, "127.0.0.1");
   await once(mock, "listening");
-  const child = spawn(process.execPath, [
-    path("bridge.mjs"),
-    "http://127.0.0.1:" + mock.address().port,
-  ]);
+  const child = spawn(
+    process.execPath,
+    [path("bridge.mjs"), "http://127.0.0.1:" + mock.address().port],
+    {
+      env: {
+        ...process.env,
+        OPENCODEX_FEATURES: JSON.stringify({ mode: "only" }),
+      },
+    },
+  );
   t.after(() => {
     child.stdin.end();
     mock.close();
@@ -96,4 +102,88 @@ test("custom registerTool extension over MCP", async (t) => {
     ).content[0].text,
     "2",
   );
+});
+
+test("hybrid mode publishes direct tools and keeps MCP callables discoverable", async (t) => {
+  const seen = [];
+  const mock = http.createServer(async (req, res) => {
+    let raw = "";
+    for await (const s of req) raw += s;
+    seen.push(JSON.parse(raw));
+    const content =
+      seen.length === 1
+        ? [
+            {
+              type: "tool_use",
+              id: "a",
+              name: "codemode",
+              input: { code: `store("x",5);text(await api("counter"))` },
+            },
+          ]
+        : seen.length === 2
+          ? [
+              {
+                type: "tool_use",
+                id: "b",
+                name: "codemode",
+                input: { code: `return load("x")*2` },
+              },
+            ]
+          : [
+              {
+                type: "tool_use",
+                id: "c",
+                name: "Read",
+                input: { file_path: "test" },
+              },
+            ];
+    res.end(JSON.stringify({ content, stop_reason: "tool_use" }));
+  });
+  mock.listen(0, "127.0.0.1");
+  await once(mock, "listening");
+  const child = spawn(
+    process.execPath,
+    [path("bridge.mjs"), "http://127.0.0.1:" + mock.address().port],
+    {
+      env: {
+        ...process.env,
+        OPENCODEX_FEATURES: JSON.stringify({
+          mode: "on",
+          servers: {
+            private: { exposure: "hidden" },
+            demo: { exposure: "codemode" },
+            more: { exposure: "deferred" },
+          },
+        }),
+      },
+    },
+  );
+  t.after(() => {
+    child.stdin.end();
+    mock.close();
+  });
+  const [port] = await once(createInterface({ input: child.stdout }), "line");
+  const tools = [
+    "Read",
+    "mcp__demo__counter",
+    "mcp__private__excluded",
+    "mcp__more__query",
+  ].map((name) => ({ name, input_schema: { type: "object" } }));
+  const res = await fetch("http://127.0.0.1:" + port + "/v1/messages", {
+    method: "POST",
+    body: JSON.stringify({
+      model: "model",
+      messages: [{ role: "user", content: "test" }],
+      tools,
+    }),
+  });
+  const body = await res.json();
+  assert.equal(body.content[0].name, "Read");
+  assert.deepEqual(
+    seen[0].tools.map((x) => x.name),
+    ["Read", "tool_search", "codemode"],
+  );
+  assert.ok(!JSON.stringify(seen[0]).includes("excluded"));
+  assert.match(seen[1].messages.at(-1).content[0].content, /counter/);
+  assert.equal(seen[2].messages.at(-1).content[0].content.trim(), "10");
 });

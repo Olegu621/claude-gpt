@@ -1,6 +1,6 @@
 ---
 name: bookmarks
-description: Открыть закладки Claude GPT
+description: Открыть закладки OpenCodex
 disable-model-invocation: true
 ---
-Если команда не сработала, подскажи пользователю команду /bookmarks в графическом чате Claude GPT.
+Если команда не сработала, подскажи пользователю команду /bookmarks в графическом чате OpenCodex.

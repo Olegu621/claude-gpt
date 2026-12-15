@@ -5,6 +5,7 @@ import threading
 import unittest
 from http.client import HTTPConnection
 from pathlib import Path
+from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -17,6 +18,14 @@ def module(name):
 
 
 class PanelTests(unittest.TestCase):
+    def test_interrupted_response_closes_without_a_second_write(self):
+        handler = Mock()
+        handler.wfile.write.side_effect = ConnectionAbortedError()
+        self.p.Handler.reply(handler, 200, b"{}")
+        self.assertTrue(handler.close_connection)
+        handler.wfile.write.assert_called_once_with(b"{}")
+        handler.send_response.assert_called_once_with(200)
+
     def test_max_effort_and_undo(self):
         p = self.p
         p.save({"effortLevel": "max"}, p.revision())
@@ -118,7 +127,7 @@ class PanelTests(unittest.TestCase):
             {"ui.bookmarks": ["https://example .com"]},
             {"ui.projects": ["https://bad"]},
             {"ui.paste": 0},
-            {"permissions.defaultMode": "bypassPermissions"},
+            {"permissions.defaultMode": "invalid-mode"},
         ):
             with self.assertRaises(ValueError):
                 p.save(changes, p.revision())

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 ROTATOR = ROOT / "app/chatgpt/auth_rotator.py"
@@ -32,7 +33,7 @@ class SetupTests(unittest.TestCase):
                 setup["install"](Path(temp))
             self.assertEqual(path.read_text(), "unchanged")
 
-    def test_rotation(self):
+    def test_manual_selection(self):
         with tempfile.TemporaryDirectory() as home:
             env = dict(os.environ, HOME=home, USERPROFILE=home)
             base = Path(home) / ".config/litellm/chatgpt"
@@ -59,18 +60,22 @@ class SetupTests(unittest.TestCase):
             rotate(1, "--init")
             for expected in (2, 3, 1):
                 rotate(expected, "--next")
-            event = json.dumps(
-                {"error": {"type": "usage_limit_reached", "resets_in_seconds": 120}}
+            result = subprocess.run(
+                [sys.executable, "-I", str(ROTATOR)],
+                env=env,
+                capture_output=True,
             )
-            rotate(2, "--test-line", event)
-            rotate(3, "--next")
-            rotate(2, "--next")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue((base / "auth.json").samefile(accounts / "account1.json"))
 
-    def test_log_does_not_store_arbitrary_text(self):
-        event = runpy.run_path(str(ROOT / "app/proxy_runner.py"))["limit_event"]
-        self.assertIsNone(event("example"))
-        raw = '{"error":{"type":"usage_limit_reached","resets_at":42,"other":"not-for-log"}}'
-        self.assertNotIn("not-for-log", event(raw))
+    def test_proxy_stays_local_and_returns_process_status(self):
+        main = runpy.run_path(str(ROOT / "app/proxy_runner.py"))["main"]
+        with patch("subprocess.call", return_value=17) as call:
+            self.assertEqual(main(), 17)
+        call.assert_called_once()
+        args = call.call_args.args[0]
+        self.assertEqual(args[args.index("--host") + 1], "127.0.0.1")
+        self.assertEqual(args[args.index("--port") + 1], "4000")
 
 
 if __name__ == "__main__":

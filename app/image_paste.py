@@ -1,4 +1,4 @@
-"""Windows Terminal bridge for Ctrl+V in an interactive Claude GPT console.
+"""Windows Terminal bridge for Ctrl+V in an interactive OpenCodex console.
 
 No keyboard hooks. Register the single chord only for a matching foreground
 console with a picture available. Clipboard bitmaps stay with Claude Code.
@@ -173,7 +173,7 @@ def watch(baseline):
     handle = kernel.CreateFileW("CONIN$", 0x40000000, 3, None, 3, 0, None)
     if handle in (None, INVALID):
         return
-    tag = "Claude GPT [" + str(pid) + "]"
+    tag = "OpenCodex [" + str(pid) + "]"
     previous = None
     registered = False
     msg = wt.MSG()

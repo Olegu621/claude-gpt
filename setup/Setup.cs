@@ -15,9 +15,9 @@ using System.Windows.Media.Imaging;
 using System.Windows.Markup;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("Claude GPT Setup")]
-[assembly: AssemblyVersion("1.3.1.0")]
-[assembly: AssemblyProduct("Claude GPT")]
+[assembly: AssemblyTitle("OpenCodex Setup")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyProduct("OpenCodex")]
 [assembly: AssemblyCompany("Olegu621")]
 
 partial class Setup {
@@ -105,7 +105,7 @@ partial class Setup {
     }
     void Welcome() {
         UI<CheckBox>("Aot").Visibility=(existing&&!managed)||File.Exists(Path.Combine(Root,@"aot\claude.aot.exe"))?Visibility.Collapsed:Visibility.Visible;
-        ShowPage(0,existing?"Настроим Claude GPT":"Установим Claude GPT",
+        ShowPage(0,existing?"Настроим OpenCodex":"Установим OpenCodex",
             existing?"Профиль найден. Вы можете сменить модель и уровень рассуждения, сохранив подключённые аккаунты.":
             "Выберите стартовые настройки для Claude Code. Позже их можно изменить командами /model и /effort.",
             existing?(managed?"Обновить и продолжить":"Продолжить  →"):"Установить  →","Отмена");
@@ -146,9 +146,9 @@ partial class Setup {
     void Finish() {
         bool ready=Count()>0;
         ShowPage(3,ready?"Всё готово":"Профиль установлен",
-            ready?"Аккаунтов в профиле: "+Count()+". Терминал доступен по команде claude-gpt.":
+            ready?"Аккаунтов в профиле: "+Count()+". Терминал доступен по команде "+(File.Exists(Path.Combine(Bin,"opencodex-cli.cmd"))?"opencodex-cli":"claude-gpt")+".":
             "Вход можно завершить при первом запуске. Для этого понадобится аккаунт ChatGPT с доступом к Codex.",
-            ready?(File.Exists(Chat)?"Открыть чат  ↗":"Запустить Claude GPT  ↗"):"Открыть вход","Закрыть");
+            ready?(File.Exists(Chat)?"Открыть чат  ↗":"Запустить OpenCodex  ↗"):"Открыть вход","Закрыть");
         Text("FinishNote",(File.Exists(Path.Combine(Root,"panel.py")) ? "Откройте настройки через /settings. " : "")+"Команда /login добавит аккаунт. Вставляйте скриншоты через Ctrl+V в Windows Terminal или Alt+V.");
     }
     void Continue() {
@@ -174,6 +174,16 @@ partial class Setup {
     }
     Setup(){
         using(var input=Asset("Wizard.xaml")) win=(Window)XamlReader.Load(input);
+        using(var input=Asset("fox.png")){
+            var bitmap=new System.Windows.Media.Imaging.BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            bitmap.StreamSource=input;
+            bitmap.EndInit();
+            bitmap.Freeze();
+            UI<System.Windows.Controls.Image>("Fox").Source=bitmap;
+            win.Icon=bitmap;
+        }
         win.Width=Math.Min(916,SystemParameters.WorkArea.Width-12);
         win.Height=Math.Min(626,SystemParameters.WorkArea.Height-12);
         next=UI<Button>("Next"); secondary=UI<Button>("Secondary"); login=UI<Button>("Login");
@@ -189,7 +199,7 @@ partial class Setup {
         win.Closing+=(o,e)=>{
             if(working){
                 e.Cancel=true;
-                if(MessageBox.Show(win,"Остановить установку после текущего компонента? Уже установленные программы останутся на компьютере.","Claude GPT",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes){
+                if(MessageBox.Show(win,"Остановить установку после текущего компонента? Уже установленные программы останутся на компьютере.","OpenCodex",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes){
                     stopRequested=true;
                     Text("ProgressNote","Завершаем текущий компонент и останавливаем установку…");
                 }
@@ -203,7 +213,7 @@ partial class Setup {
     [STAThread] static void Main(string[] args) {
         bool first;
         using(var mutex=new Mutex(true,@"Local\ClaudeGPTSetupDesktop",out first)) {
-            if(!first){MessageBox.Show("Мастер уже открыт.","Claude GPT");return;}
+            if(!first){MessageBox.Show("Мастер уже открыт.","OpenCodex");return;}
             try {
                 var app=new Application();
                 var setup=new Setup();
@@ -217,7 +227,7 @@ partial class Setup {
 #if PREVIEW
                 Console.Error.WriteLine(ex); Environment.ExitCode=1;
 #else
-                MessageBox.Show("Не удалось запустить мастер. Проверьте .NET Framework 4.8 и доступ к папке временных файлов.\n"+ex.GetType().Name,"Claude GPT");
+                MessageBox.Show("Не удалось запустить мастер. Проверьте .NET Framework 4.8 и доступ к папке временных файлов.\n"+ex.GetType().Name,"OpenCodex");
 #endif
             }
         }

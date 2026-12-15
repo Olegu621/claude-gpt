@@ -152,14 +152,14 @@ partial class Setup {
             }
             if(makeShortcut){
                   bool gui=File.Exists(Chat);
-                  string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),gui?"Claude GPT Chat.lnk":"Claude GPT.lnk");
+                  string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),gui?"OpenCodex.lnk":"OpenCodex CLI.lnk");
                 if(!File.Exists(link)){
                     dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
                     dynamic shortcut=shell.CreateShortcut(link);
                     shortcut.TargetPath=gui?PythonW:Launcher;shortcut.WorkingDirectory=Home;
                     if(gui)shortcut.Arguments="-I "+Quote(Chat);
-                    shortcut.Description="Claude GPT";
-                    string icon=Path.Combine(Root,"ClaudeGPT.ico");
+                    shortcut.Description="OpenCodex";
+                    string icon=Path.Combine(Root,"OpenCodex.ico");
                     if(!File.Exists(icon)){
                         using(var source=Asset("ClaudeGPT.ico"))
                         using(var dest=File.Open(icon,FileMode.CreateNew))source.CopyTo(dest);

@@ -22,14 +22,14 @@
 }
 :root.dark {
   color-scheme: dark;
-  --bg: #1e2120;
+  --bg: #131e21;
   --side: #181a19;
   --ink: #f0f3f1;
   --sub: #bbc1bd;
   --muted: #939b96;
   --line: #363a37;
-  --edge: #454b48;
-  --hover: #303532;
+  --edge: #304448;
+  --hover: #203639;
   --accent: #8adcb1;
   --tint: #244437;
   --brand: #244b3c;
@@ -1265,4 +1265,313 @@ body {
   color: var(--accent);
   font-weight: 550;
   font-size: 13px;
+}
+
+:root {
+  --accent: #007868;
+  --brand: #005c52;
+  --side: #f3f7f6;
+}
+:root.dark {
+  --accent: #5de8c5;
+  --brand: #187967;
+  --side: #101c1f;
+}
+.brandFox {
+  width: 37px;
+  height: 37px;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 4px #00756524);
+}
+.brand {
+  font-size: 16px;
+  letter-spacing: -0.4px;
+}
+#mark {
+  height: 116px;
+  width: 100%;
+  margin-bottom: 18px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+}
+.heroFox {
+  width: 104px;
+  height: 104px;
+  filter: drop-shadow(0 12px 12px #108d8033);
+}
+#aurora {
+  position: absolute;
+  width: 100%;
+  height: 220px;
+  object-fit: fill;
+  z-index: -1;
+  pointer-events: none;
+  filter: invert(1) hue-rotate(180deg);
+  mix-blend-mode: multiply;
+  opacity: 0.72;
+  mask-image: radial-gradient(ellipse at center, #000 22%, transparent 73%);
+}
+.dark #aurora {
+  filter: none;
+  mix-blend-mode: screen;
+  opacity: 0.9;
+}
+#composer {
+  box-shadow:
+    0 10px 40px #063c3910,
+    0 1px 5px #063c390a;
+}
+#composer:focus-within {
+  box-shadow:
+    0 12px 40px #0f9b8517,
+    0 0 0 3px #1ebab414;
+  border-color: var(--accent);
+}
+.dark #composer {
+  border-color: #315650;
+}
+.by .logo {
+  width: 32px;
+  height: 28px;
+  background: transparent;
+}
+.by .logo img {
+  width: 32px;
+  max-height: 30px;
+  object-fit: contain;
+}
+#goalBar:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  border: 1px solid var(--edge);
+  background: var(--side);
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 14px;
+}
+#goalBar .goalText {
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-start;
+  color: var(--accent);
+}
+.goalText span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#goalBar button {
+  padding: 5px 8px;
+}
+#goalBar small {
+  color: var(--sub);
+}
+#goalBar svg {
+  width: 17px;
+  flex-shrink: 0;
+}
+.engineInfo {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@keyframes lift {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes drift {
+  0%,
+  100% {
+    transform: translateY(2px) rotate(-1deg);
+  }
+  50% {
+    transform: translateY(-5px) rotate(1deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :not(.still) .heroFox {
+    animation: drift 5s ease-in-out infinite;
+  }
+  .empty #welcome,
+  .empty #composer,
+  #menu:not([hidden]),
+  dialog[open],
+  #goalBar:not([hidden]),
+  #approval:not([hidden]),
+  .user,
+  .assistant:not(#stream) {
+    animation: lift 0.25s cubic-bezier(0.15, 0.7, 0.25, 1) both;
+  }
+  .empty #composer {
+    animation-delay: 60ms;
+  }
+  button,
+  #composer,
+  .recent,
+  .bookmarkLink {
+    transition:
+      background-color 0.17s,
+      border-color 0.17s,
+      color 0.17s,
+      box-shadow 0.22s,
+      transform 0.15s;
+  }
+  button:active {
+    transform: scale(0.97);
+  }
+}
+@media (max-width: 620px) {
+  #mark {
+    height: 75px;
+  }
+  .heroFox {
+    width: 72px;
+    height: 72px;
+  }
+  #goalBar small {
+    display: none;
+  }
+  #aurora {
+    height: 130px;
+  }
+}
+
+:root.dark #composer {
+  background: #1b2c30;
+}
+#mark {
+  isolation: auto;
+}
+#aurora {
+  z-index: 0;
+}
+.heroFox {
+  z-index: 1;
+}
+#composer {
+  transition:
+    border-color 0.18s,
+    box-shadow 0.22s;
+  position: relative;
+}
+#commands {
+  position: absolute;
+  bottom: calc(100% + 9px);
+  z-index: 6;
+  left: 0;
+  width: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow:
+    0 8px 36px #102e2826,
+    var(--shadow);
+  padding: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 17px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#commands button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 18px minmax(104px, 0.65fr) minmax(0, 1.35fr);
+  padding: 10px;
+  gap: 10px;
+  text-align: left;
+  font-size: 13px;
+}
+#commands button[aria-selected="true"],
+#results .chosen {
+  color: var(--accent);
+  background: var(--tint);
+}
+#commands small,
+#results time {
+  color: var(--sub);
+  font-size: 12px;
+}
+#commands svg {
+  width: 17px;
+  height: 17px;
+}
+#draftStatus {
+  display: block;
+  margin: 7px auto;
+  color: var(--sub);
+  font-size: 12px;
+  padding: 2px 6px;
+  cursor: default;
+}
+#draftStatus.failed {
+  color: var(--danger);
+  cursor: pointer;
+}
+.draftBadge {
+  color: var(--accent);
+  font-size: 11px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+#results .match {
+  padding: 12px 10px;
+  align-items: flex-start;
+}
+.matchLines {
+  min-width: 0;
+  flex: 1;
+}
+.matchLines strong {
+  display: block;
+  font-weight: 600;
+}
+.matchLines .excerpt {
+  white-space: normal;
+  margin-top: 4px;
+  color: var(--sub);
+  line-height: 1.55;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.excerpt mark {
+  background: var(--accent);
+  color: var(--bg);
+  border-radius: 3px;
+}
+.located {
+  outline: 2px solid var(--accent);
+  outline-offset: 6px;
+  border-radius: 12px;
+}
+.empty #dock:has(#commands:not([hidden])) #welcome {
+  visibility: hidden;
+}
+.empty #dock:has(#commands:not([hidden])) #commands {
+  max-height: min(34vh, 292px) !important;
+}
+#commands button:hover {
+  background: var(--hover);
+}
+.recent span,
+#folders button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
 }

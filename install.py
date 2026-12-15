@@ -14,6 +14,8 @@ from pathlib import Path
 SOURCE = Path(__file__).resolve().parent
 COMMANDS = (
     "claude-gpt.cmd",
+    "opencodex.cmd",
+    "opencodex-cli.cmd",
     "claude-gpt-login.cmd",
     "claude-gpt-settings.cmd",
     "claude-gpt-chat.cmd",
@@ -125,7 +127,14 @@ def install(home):
     for name in ("package.json", "package-lock.json"):
         shutil.copyfile(SOURCE / "app/engine" / name, engine / name)
     subprocess.run(
-        [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+        [
+            npm,
+            "ci",
+            "--legacy-peer-deps",
+            "--ignore-scripts",
+            "--no-audit",
+            "--no-fund",
+        ],
         cwd=engine,
         check=True,
     )
@@ -144,6 +153,10 @@ def install(home):
                     ".pyw",
                     ".cjs",
                     ".mjs",
+                    ".gif",
+                    ".webm",
+                    ".png",
+                    ".ico",
                     ".ps1",
                     ".yaml",
                     ".md",

@@ -1,4 +1,4 @@
-"""Local-only settings for Claude GPT. Never send the profile or auth records to the renderer."""
+"""Local-only settings for OpenCodex. Never send the profile or auth records to the renderer."""
 
 import hashlib
 import hmac
@@ -7,6 +7,7 @@ import os
 import re
 import runpy
 import secrets
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -194,10 +195,10 @@ def save(changes, expected, restore=False):
     if expected != revision():
         raise ValueError("Настройки изменились в другом окне. Обновите страницу.")
     if not PROFILE.is_file():
-        raise ValueError("Сначала установите профиль Claude GPT.")
+        raise ValueError("Сначала установите профиль OpenCodex.")
     profile, prefs = read(PROFILE), read(PREFS)
     if profile.get("env", {}).get("ANTHROPIC_BASE_URL") != "http://127.0.0.1:4000":
-        raise ValueError("Ожидался локальный профиль Claude GPT.")
+        raise ValueError("Ожидался локальный профиль OpenCodex.")
     # Keep a reversible patch, never a copy of the key, hooks or entire profile.
     before = {
         k: profile.get(k)
@@ -454,6 +455,11 @@ def action(req):
     if op in ("save", "undo"):
         save(req.get("changes"), req["revision"], op == "undo")
         return state()
+    if op == "features":
+        folder = req.get("folder", "")
+        if folder and folder not in read(PREFS).get("projects", []):
+            raise ValueError("Выберите проект в окне агента.")
+        return engine["features"]["files"](ROOT, folder, req)
     if op == "plugins":
         return engine["manage"](ROOT, req)
     if op == "import":
@@ -513,6 +519,7 @@ class Handler(BaseHTTPRequestHandler):
     assets = ASSETS
     files: ClassVar = {
         "/": ("index.html", "text/html"),
+        "/art/fox.png": ("../chat/art/fox.png", "image/png"),
         "/panel.css": ("panel.css", "text/css"),
         "/panel.js": ("panel.js", "text/javascript"),
     }
@@ -527,14 +534,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind + "; charset=utf-8")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'",
+            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'self'; frame-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'",
         )
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Length", str(len(content)))
-        self.end_headers()
-        self.wfile.write(content)
+        try:
+            self.end_headers()
+            self.wfile.write(content)
+        except ConnectionError:
+            # A reload can cancel a poll after dispatch. Never try to send a
+            # second HTTP response on the disconnected socket.
+            self.close_connection = True
 
     def do_GET(self):
         files = self.files
@@ -570,6 +582,7 @@ class Handler(BaseHTTPRequestHandler):
             OSError,
             AttributeError,
             RuntimeError,
+            sqlite3.Error,
             subprocess.SubprocessError,
         ) as e:
             msg = (

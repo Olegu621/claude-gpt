@@ -11,6 +11,8 @@ let config,
   focus = false,
   saving = false;
 const icons = {
+  system: "M5 3h10l4 4v14H5z M14 3v6h5 M8 13h8 M8 17h6",
+  mcp: "M4 3h16v7H4z M4 14h16v7H4z M7 6.5h2 M7 17.5h2",
   model: "M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10",
   routing: "M3 5h4v4H3z M17 3h4v4h-4z M17 17h4v4h-4z M7 7h5v12h5 M12 7V5h5",
   context:
@@ -33,6 +35,14 @@ const icons = {
   shortcuts: "M2 5h20v14H2z M6 9h1 M10 9h1 M14 9h1 M18 9h.1 M7 15h10",
 };
 const groups = {
+  system: [
+    "Инструкции",
+    "APPEND_SYSTEM.md дополняет системный промпт со следующего запроса. Инструкции доверенного проекта имеют приоритет над личными.",
+  ],
+  mcp: [
+    "Серверы MCP",
+    "Подключайте инструменты через stdio или HTTP. Для каждого сервера можно выбрать, как агент увидит его инструменты.",
+  ],
   plugins: [
     "Плагины",
     "Локальные плагины Claude и свои расширения. Изменения применяются сразу к следующему запросу агента и новым сеансам терминала.",
@@ -81,7 +91,7 @@ const groups = {
   network: ["Подключение", "Время ожидания запросов и обновления клиента."],
   chat: [
     "Интерфейс чата",
-    "Настройки окна Claude GPT Chat применяются при возврате в чат.",
+    "Настройки окна OpenCodex Chat применяются при возврате в чат.",
   ],
   agent: [
     "Агент проекта",
@@ -93,11 +103,11 @@ const groups = {
   ],
   claw: [
     "ClawGod",
-    "Эти значения передаются клиенту через профиль Claude GPT. Для терминала откройте новую сессию.",
+    "Эти значения передаются клиенту через профиль OpenCodex. Для терминала откройте новую сессию.",
   ],
   shortcuts: [
     "Быстрые команды",
-    "Команды и сочетания для Claude GPT и этого окна.",
+    "Команды и сочетания для OpenCodex и этого окна.",
   ],
 };
 const buckets = [
@@ -107,6 +117,8 @@ const buckets = [
       "model",
       "accounts",
       "claw",
+      "system",
+      "mcp",
       "routing",
       "writing",
       "context",
@@ -121,6 +133,10 @@ const buckets = [
   ["Дополнения", ["plugins", "plus", "shortcuts"]],
 ];
 const labels = {
+  aurora: "Сияние",
+  orbit: "Орбиты",
+  on: "Гибридный",
+  only: "Только Code Mode",
   agent: "Агент проекта",
   off: "Отключены",
   both: "Bash и PowerShell",
@@ -164,6 +180,7 @@ const labels = {
   plan: "Планирование",
   acceptEdits: "Принимать правки",
   dontAsk: "Отклонять без запроса",
+  bypassPermissions: "Полный доступ",
   stable: "Стабильный",
   latest: "Новейший",
   small: "Малая",
@@ -240,7 +257,10 @@ function style() {
       (theme === "system" && matchMedia("(prefers-color-scheme:dark)").matches),
   );
   root.classList.toggle("compact", data["ui.density"] === "compact");
-  root.classList.toggle("motion", data["ui.motion"]);
+  root.classList.toggle(
+    "motion",
+    data["ui.motion"] && !data.prefersReducedMotion,
+  );
   root.style.setProperty(
     "--font",
     Math.min(130, Math.max(85, data["ui.scale"] || 100)) * 0.15 + "px",
@@ -624,7 +644,7 @@ async function preview(item) {
   if (
     !(await confirmAction(
       "Импорт из " + item.name,
-      "Перенесём совместимые изменения в черновик Claude GPT. Для применения нажмите «Сохранить».",
+      "Перенесём совместимые изменения в черновик OpenCodex. Для применения нажмите «Сохранить».",
       "Перенести",
       keys.map(
         (k) =>
@@ -656,6 +676,264 @@ function importProfile() {
   });
   line.append(load);
   page.append(line);
+}
+let featureFolder = "",
+  featureScope = "user",
+  connections = [];
+const systemDrafts = new Map();
+async function featurePage() {
+  const area = el("div", "featureArea");
+  page.append(area);
+  const kind = section;
+  const update = async (action = "list", args = {}) => {
+    const info = await api("features", {
+      folder: featureFolder,
+      scope: featureScope,
+      action,
+      ...args,
+    });
+    if (!area.isConnected) return;
+    area.replaceChildren();
+    const change = async (op, args = {}) => {
+      if (area.inert) return;
+      area.inert = true;
+      const controls = area.querySelectorAll("input,button,select,textarea");
+      const states = Array.from(controls, (e) => e.disabled);
+      controls.forEach((e) => (e.disabled = true));
+      try {
+        await update(op, { revision: info.revision, ...args });
+      } finally {
+        area.inert = false;
+        controls.forEach((e, i) => (e.disabled = states[i]));
+      }
+    };
+    const line = el("div", "line");
+    const scope = (value) => {
+      featureScope = value;
+      update();
+    };
+    line.append(
+      btn("Личные", () => scope("user"), info.project ? "" : "primary"),
+    );
+    if (featureFolder) {
+      if (info.trusted)
+        line.append(
+          btn("Проект", () => scope("project"), info.project ? "primary" : ""),
+        );
+      line.append(
+        btn(
+          info.trusted ? "Отозвать доверие" : "Доверять проекту…",
+          async () => {
+            if (
+              !info.trusted &&
+              !(await confirmAction(
+                "Доверять этой папке?",
+                featureFolder +
+                  "\nФайлы .pi/APPEND_SYSTEM.md и .pi/mcp.json будут загружаться автоматически. Серверы могут выполнять команды на вашем компьютере. Включится проверка Pi Lens, если она разрешена в настройках.",
+                "Доверять",
+              ))
+            )
+              return;
+            featureScope = info.trusted ? "user" : "project";
+            await update("trust", { enabled: !info.trusted });
+          },
+        ),
+      );
+    }
+    line.append(btn("Обновить", () => update()));
+    area.append(line, el("small", "path", info.path));
+    if (kind === "system") {
+      const input = el("textarea", "systemEditor");
+      const draft = systemDrafts.get(info.path);
+      input.value = draft?.text ?? info.text;
+      if (draft && draft.revision !== info.revision)
+        say("Файл изменился. Проверьте черновик перед записью.");
+      input.maxLength = 64000;
+      input.placeholder =
+        "Например, отвечай по-русски. Перед правкой проверь тесты проекта.";
+      const bar = el("div", "line"),
+        save = btn(
+          "Записать APPEND_SYSTEM.md",
+          async () => {
+            if (
+              draft &&
+              draft.revision !== info.revision &&
+              !(await confirmAction(
+                "Записать черновик?",
+                "Файл был изменён в другом окне.",
+                "Заменить",
+              ))
+            )
+              return;
+            systemDrafts.delete(info.path);
+            try {
+              await change("prompt", { text: input.value });
+            } catch (err) {
+              systemDrafts.set(info.path, {
+                text: input.value,
+                revision: info.revision,
+              });
+              throw err;
+            }
+            say("Инструкции записаны.");
+          },
+          "primary",
+        );
+      save.disabled = input.value === info.text;
+      input.oninput = () => {
+        save.disabled = input.value === info.text;
+        if (!save.disabled)
+          systemDrafts.set(info.path, {
+            text: input.value,
+            revision: info.revision,
+          });
+        else systemDrafts.delete(info.path);
+      };
+      bar.append(
+        save,
+        btn("Сбросить черновик", () => {
+          systemDrafts.delete(info.path);
+          input.value = info.text;
+          save.disabled = true;
+        }),
+      );
+      if (info.exists)
+        bar.append(
+          btn("Убрать файл", async () => {
+            if (
+              await confirmAction(
+                "Убрать инструкции?",
+                "Сохранится резервная копия файла.",
+                "Убрать",
+              )
+            ) {
+              systemDrafts.delete(info.path);
+              await change("resetPrompt");
+            }
+          }),
+        );
+      area.append(
+        input,
+        bar,
+        el(
+          "div",
+          "note",
+          "Файл отправляется модели. Не добавляйте пароли или ключи. Для общего файла Pi включите «Использовать личные файлы Pi» в разделе ClawGod.",
+        ),
+      );
+      return;
+    }
+    const form = el("div", "mcpForm");
+    const select = (pairs) => {
+      let e = el("select");
+      for (const [v, label] of pairs) e.add(new Option(label, v));
+      return e;
+    };
+    const input = (hint) => {
+      const e = el("input");
+      e.placeholder = hint;
+      e.setAttribute("aria-label", hint);
+      return e;
+    };
+    const name = input("Название"),
+      transport = select([
+        ["stdio", "stdio"],
+        ["http", "HTTP"],
+      ]),
+      address = input("Программа, например node"),
+      argsField = input('Аргументы JSON, например ["server.js"]');
+    transport.onchange = () => {
+      argsField.hidden = transport.value === "http";
+      address.placeholder = argsField.hidden
+        ? "https://…/mcp"
+        : "Программа, например node";
+    };
+    form.append(
+      name,
+      transport,
+      address,
+      argsField,
+      btn(
+        "Добавить сервер",
+        () =>
+          change("add", {
+            name: name.value,
+            transport: transport.value,
+            address: address.value,
+            args: argsField.value,
+          }),
+        "primary",
+      ),
+    );
+    area.append(form, el("div", "sub", "Серверы · " + info.servers.length));
+    for (const server of info.servers) {
+      const row = el("div", "mcpRow"),
+        tag = el("div");
+      const state = connections.find((c) => c.name === server.name)?.status;
+      tag.append(
+        el("b", "", server.name),
+        el(
+          "small",
+          "",
+          server.kind +
+            " · " +
+            (server.enabled ? state || "со следующего запроса" : "выключен"),
+        ),
+      );
+      const visible = select([
+        ["codemode", "Через Code Mode"],
+        ["direct", "Прямой доступ"],
+        ["deferred", "Через поиск"],
+        ["hidden", "Скрыть"],
+      ]);
+      visible.value = server.exposure;
+      visible.onchange = () =>
+        change("visibility", { name: server.name, value: visible.value });
+      row.append(
+        tag,
+        visible,
+        btn(server.enabled ? "Выключить" : "Включить", async () => {
+          if (
+            !server.enabled &&
+            !(await confirmAction(
+              "Включить " + server.name + "?",
+              "Сервер получит доступ к проекту. Включайте только проверенные серверы.",
+              "Включить",
+            ))
+          )
+            return;
+          await change("toggle", {
+            name: server.name,
+            enabled: !server.enabled,
+          });
+        }),
+        btn("Убрать", async () => {
+          if (
+            await confirmAction(
+              "Убрать " + server.name + "?",
+              "Запись будет удалена из mcp.json.",
+              "Убрать",
+            )
+          )
+            await change("remove", { name: server.name });
+        }),
+      );
+      area.append(row);
+    }
+    if (connections.length) {
+      area.append(el("div", "sub", "Последний запуск ClawGod"));
+      for (const c of connections)
+        area.append(el("div", "mcpStatus", c.name + " · " + c.status));
+    }
+    area.append(
+      el(
+        "div",
+        "note",
+        "Новый сервер выключен до подтверждения. Для каждого проекта сначала включите доверие. Прямые вызовы и поиск доступны в гибридном режиме. После правок в mcp.json следующий запрос перезапустит сессию с сохранением контекста.",
+      ),
+    );
+  };
+  await update();
 }
 async function pluginPage() {
   const area = el("div", "pluginArea");
@@ -797,13 +1075,17 @@ function draw() {
       page.append(
         el("div", "note", "Ничего не найдено. Попробуйте другое название."),
       );
-  } else if (section === "accounts") accountPage();
+  } else if (section === "mcp" || section === "system") featurePage();
+  else if (section === "accounts") accountPage();
   else if (section === "plugins") pluginPage();
   else if (section === "shortcuts") {
     rows(keys.filter((k) => config.fields[k].group === section));
     page.append(el("div", "sub", "Команды терминала и панели"));
     const box = el("div", "card");
     for (const [a, b] of [
+      ["/goal", "Поставить цель агенту"],
+      ["/mcp", "Серверы и видимость инструментов"],
+      ["/system", "Дополнительные инструкции"],
       ["/plugins", "Управление плагинами и создание своих"],
       ["/settings", "Панель настроек"],
       ["/login", "Добавить аккаунт"],
@@ -884,7 +1166,9 @@ async function persist(undo = false) {
     "permissions.defaultMode" in changes &&
     !(await confirmAction(
       "Изменить режим разрешений?",
-      "Проверьте выбор. Настройки запуска и политики могут переопределять профиль.",
+      changes["permissions.defaultMode"] === "bypassPermissions"
+        ? "ClawGod сможет выполнять команды, менять и удалять файлы без подтверждения в чате и терминале. Открывайте только доверенные проекты."
+        : "Проверьте выбор. Настройки запуска и политики могут переопределять профиль.",
       "Подтвердить",
     ))
   )
@@ -963,7 +1247,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 window.addEventListener("beforeunload", (e) => {
-  if (config && Object.keys(delta()).length) {
+  if (systemDrafts.size || (config && Object.keys(delta()).length)) {
     e.preventDefault();
     e.returnValue = true;
   }
@@ -976,6 +1260,9 @@ window.addEventListener("message", (e) => {
     !Object.hasOwn(groups, e.data?.section)
   )
     return;
+  if (featureFolder !== e.data.folder) featureScope = "user";
+  featureFolder = e.data.folder || "";
+  connections = e.data.connections || [];
   requested = e.data.section;
   if (config) {
     navigate(requested);
@@ -1026,7 +1313,7 @@ init().catch(() => {
     el(
       "p",
       "",
-      "Запустите /settings в Claude GPT или claude-gpt-settings в PowerShell.",
+      "Запустите /settings в OpenCodex или claude-gpt-settings в PowerShell.",
     ),
   );
 });

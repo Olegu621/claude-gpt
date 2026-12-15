@@ -1,5 +1,8 @@
-// ClawGod owns permission decisions, tools, hooks and transcripts. The model
-// sees one tool. A QuickJS await suspends until ClawGod returns its tool_result.
+// ClawGod handles tools and permissions. QuickJS delegates through native tool_use.
+import { config, binaryHint, exposure, discovery, saved } from "./pi.mjs";
+const only = config.mode === "only";
+const hint = config.hints === false ? "" : await binaryHint();
+const exposed = new Set();
 import http from "node:http";
 import { randomUUID } from "node:crypto";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
@@ -15,22 +18,54 @@ const errorText = (e) => String(e?.message || e).slice(0, 2000);
 const asText = (v) => (typeof v === "string" ? v : JSON.stringify(v));
 function rewrite(body) {
   const catalog = body.tools.filter(
-    (t) => t.name && t.name !== "DeferredToolPlaceholder",
+    (t) =>
+      t.name &&
+      t.name !== "DeferredToolPlaceholder" &&
+      exposure(t) !== "hidden",
   );
+  const direct = only
+    ? []
+    : catalog.filter((t) => exposure(t) === "direct" || exposed.has(t.name));
   const spec = catalog
+    .filter((t) => !direct.includes(t))
     .map(
       (t) =>
         t.name +
         " " +
-        JSON.stringify(t.input_schema || {}) +
+        (only ? JSON.stringify(t.input_schema || {}) : "") +
         " " +
-        (t.description || "").slice(0, 380),
+        (t.description || "").slice(0, only ? 380 : 100),
     )
     .join("\n");
   const description =
-    "ONLY tool. Write an async JavaScript function body, without fences. Use await tools.Read({file_path:...}) or tools['exactName'](args). Tool results are strings or content arrays. text(value) prints, return yields output. ALL_TOOLS lists methods. No filesystem, require, process or fetch. The host checks permissions on every call. Ask questions via AskUserQuestion if available. Available methods and JSON schemas:\n" +
+    (only
+      ? "Use only codemode. "
+      : "Call native tools directly for single operations. Use codemode to combine, process or filter tool results. ") +
+    "Write one async JavaScript function body, without fences. Use await tools.Read({file_path:...}) or tools['exactName'](args). Tool results are strings or content arrays. text(value) prints; return yields output. ALL_TOOLS lists methods. Discover schemas with await api('query'), await searchTools('query'), await describeTool(name), await describeNamespace(name). store(key,value) and load(key) persist between scripts in this session. No process, require or fetch. Permissions apply to every call. Other methods:\n" +
     spec;
   body.tools = [
+    ...direct.map((t) => ({
+      ...t,
+      description:
+        (t.description || "") +
+        " Also available as await tools[" +
+        JSON.stringify(t.name) +
+        "](args) in codemode.",
+    })),
+    ...(!only && catalog.some((t) => exposure(t) === "deferred")
+      ? [
+          {
+            name: "tool_search",
+            description:
+              "Find deferred MCP tools and make matching methods available for direct calls.",
+            input_schema: {
+              type: "object",
+              properties: { query: { type: "string" } },
+              required: ["query"],
+            },
+          },
+        ]
+      : []),
     {
       name: "codemode",
       description,
@@ -47,12 +82,16 @@ function rewrite(body) {
       },
     },
   ];
-  if (body.tool_choice?.type === "tool")
+  if (
+    body.tool_choice?.type === "tool" &&
+    !direct.some((t) => t.name === body.tool_choice.name)
+  )
     body.tool_choice = { type: "tool", name: "codemode" };
   for (const m of body.messages)
     for (const b of entries(m)) {
       if (b.type === "tool_use") {
         const rec = history.get(b.id);
+        if (!rec && !only && direct.some((t) => t.name === b.name)) continue;
         if (rec) {
           b.input = { code: rec.code };
         } else if (b.name !== "codemode")
@@ -99,13 +138,18 @@ class Script {
     }));
     this.vm = new CodemodeSandbox({
       tools,
+      globals: discovery(catalog),
       timeoutMs: 300000,
       memoryLimitBytes: 32 * 1024 * 1024,
     });
     this.vm
-      .execute(code)
+      .execute(code, { store: saved })
       .then((r) => {
         this.error = !r.ok;
+        if (r.ok && r.storeWrites) {
+          Object.assign(saved, r.storeWrites.set);
+          for (const k of r.storeWrites.delete) delete saved[k];
+        }
         this.output = r.output
           .map((v) => (v.type === "text" ? v.text : "[image]"))
           .join("\n");
@@ -212,7 +256,8 @@ function writer(res, body) {
       full.content.push({ type: "text", text: partial });
       if (body.stream) event("content_block_stop", { index: index++ });
     }
-    if (call) {
+    for (const action of Array.isArray(call) ? call : call ? [call] : []) {
+      const call = action;
       full.content.push(call);
       if (body.stream) {
         event("content_block_start", {
@@ -358,8 +403,13 @@ async function route(req, res) {
     res.end();
   }
   const body = raw.length ? JSON.parse(raw) : {};
+  if (body.messages && hint) {
+    if (Array.isArray(body.system))
+      body.system.push({ type: "text", text: hint });
+    else body.system = (body.system || "") + "\n\n" + hint;
+  }
   if (!body.messages || !body.tools?.length)
-    return relay(await send(raw.length ? raw : undefined));
+    return relay(await send(raw.length ? JSON.stringify(body) : undefined));
   const w = writer(res, body);
   const last = body.messages.at(-1);
   const result = entries(last).find(
@@ -383,6 +433,50 @@ async function route(req, res) {
     if (!blocks.length) return w.finish(null, stop);
     const b = blocks[0];
     if (
+      !only &&
+      blocks.every(
+        (x) =>
+          x.name !== "codemode" &&
+          x.name !== "tool_search" &&
+          body.tools.some((t) => t.name === x.name),
+      )
+    )
+      return w.finish(blocks);
+    if (
+      !only &&
+      blocks.length === 1 &&
+      b.name === "tool_search" &&
+      body.tools.some((t) => t.name === "tool_search")
+    ) {
+      const matches = catalog
+        .filter(
+          (t) =>
+            exposure(t) === "deferred" &&
+            (t.name + " " + t.description)
+              .toLowerCase()
+              .includes(String(b.input.query || "").toLowerCase()),
+        )
+        .slice(0, 12);
+      for (const t of matches) {
+        if (!exposed.has(t.name)) body.tools.push(t);
+        exposed.add(t.name);
+      }
+      body.messages.push(
+        { role: "assistant", content: [b] },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: b.id,
+              content: JSON.stringify(matches.map((t) => t.name)),
+            },
+          ],
+        },
+      );
+      continue;
+    }
+    if (
       blocks.length !== 1 ||
       b.name !== "codemode" ||
       typeof b.input?.code !== "string"
@@ -394,8 +488,9 @@ async function route(req, res) {
         },
         {
           role: "user",
-          content:
-            "Use only codemode with one code string. Do not call tools directly.",
+          content: only
+            ? "Use only codemode with one code string."
+            : "Use declared tools or one codemode script per message. Do not mix the two.",
         },
       );
       continue;
@@ -424,17 +519,15 @@ async function route(req, res) {
 const server = http.createServer((req, res) =>
   route(req, res).catch(() => {
     if (!res.headersSent)
-      res
-        .writeHead(502, { "content-type": "application/json" })
-        .end(
-          JSON.stringify({
-            type: "error",
-            error: {
-              type: "api_error",
-              message: "Claude GPT Code Mode: ошибка обмена с моделью.",
-            },
-          }),
-        );
+      res.writeHead(502, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          type: "error",
+          error: {
+            type: "api_error",
+            message: "OpenCodex Code Mode: ошибка обмена с моделью.",
+          },
+        }),
+      );
     else res.destroy();
   }),
 );

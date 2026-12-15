@@ -1,4 +1,4 @@
-"""Claude GPT desktop chat for Windows. The browser only talks to this loopback service."""
+"""OpenCodex desktop chat for Windows. The browser only talks to this loopback service."""
 
 import base64
 import hashlib
@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -59,6 +60,109 @@ def init():
         db.execute("""CREATE TABLE IF NOT EXISTS chats (
         id TEXT PRIMARY KEY, title TEXT, folder TEXT, model TEXT, effort TEXT, mode TEXT,
         updated INTEGER, pinned INTEGER DEFAULT 0, resume INTEGER DEFAULT 0, body TEXT)""")
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS drafts (
+                id TEXT PRIMARY KEY, rev TEXT NOT NULL, text TEXT NOT NULL, images TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS search_text (
+                chat TEXT, position INTEGER, text TEXT NOT NULL,
+                PRIMARY KEY (chat,position)
+            );
+            CREATE TRIGGER IF NOT EXISTS chat_cleanup AFTER DELETE ON chats BEGIN
+                DELETE FROM drafts WHERE id=old.id;
+                DELETE FROM search_text WHERE chat=old.id;
+            END;
+        """)
+
+
+def draft_keys():
+    with database() as db:
+        keys = [r[0] for r in db.execute("SELECT id FROM drafts")]
+    PROJECTS.update(k[1:] for k in keys if k.startswith("@") and k[1:])
+    return keys
+
+
+def draft(req):
+    key = req["id"]
+    with database() as db:
+        if req["op"] == "draft":
+            row = db.execute("SELECT * FROM drafts WHERE id=?", (key,)).fetchone()
+            return (
+                dict(rev=row["rev"], text=row["text"], images=json.loads(row["images"]))
+                if row
+                else dict(rev=None, text="", images=[])
+            )
+        text = req["text"]
+        if not isinstance(text, str) or len(text) > 80000:
+            raise ValueError("Черновик слишком длинный.")
+        if "images" in req:
+            if req["images"] != []:
+                content("", req["images"])
+            images = json.dumps(req["images"])
+        else:
+            images = None
+        db.execute("BEGIN IMMEDIATE")
+        if key.startswith("@"):
+            if key[1:] and key[1:] not in PROJECTS:
+                raise ValueError("Сначала выберите проект.")
+        elif not db.execute("SELECT 1 FROM chats WHERE id=?", (key,)).fetchone():
+            raise ValueError("Чат удалён в другом окне.")
+        row = db.execute(
+            "SELECT rev,images!='[]' FROM drafts WHERE id=?", (key,)
+        ).fetchone()
+        if req["rev"] != (row[0] if row else None):
+            return {"conflict": True}
+        has_images = images != "[]" if images is not None else row and row[1]
+        if not text and not has_images:
+            db.execute("DELETE FROM drafts WHERE id=?", (key,))
+            return {"rev": None}
+        rev = new_session()
+        if row and images is None:
+            db.execute("UPDATE drafts SET rev=?,text=? WHERE id=?", (rev, text, key))
+        else:
+            db.execute(
+                "INSERT OR REPLACE INTO drafts VALUES(?,?,?,?)",
+                (key, rev, text, images or "[]"),
+            )
+        return {"rev": rev}
+
+
+def index_messages(db, key, body, start=0):
+    db.executemany(
+        "INSERT OR REPLACE INTO search_text VALUES(?,?,?)",
+        ((key, i, " ".join(body[i]["text"].split())) for i in range(start, len(body))),
+    )
+
+
+def find(query):
+    q = " ".join(query.split()).casefold()
+    hits = {}
+    with database() as db:
+        # Backfill old conversations on demand. Subsequent lookups skip images,
+        # tool traces and other JSON payloads entirely.
+        for row in db.execute("""SELECT id, body FROM chats
+            WHERE NOT EXISTS (SELECT 1 FROM search_text WHERE chat=chats.id)"""):
+            index_messages(db, row["id"], json.loads(row["body"]))
+        for row in db.execute("SELECT id,title,folder FROM chats"):
+            if q in row["title"].casefold() or q in row["folder"].casefold():
+                hits[row["id"]] = {}
+        for key, pos, text in db.execute(
+            "SELECT chat,position,text FROM search_text ORDER BY chat,position DESC"
+        ):
+            if hits.get(key):
+                continue
+            at = text.casefold().find(q)
+            if at < 0:
+                continue
+            left = max(0, at - 45)
+            right = min(len(text), at + max(112, len(q)))
+            hits[key] = dict(
+                position=pos,
+                snippet=("…" if left else "")
+                + text[left:right]
+                + ("…" if right < len(text) else ""),
+            )
+    return {"ids": list(hits), "hits": hits}
 
 
 def history():
@@ -81,20 +185,85 @@ def load(key):
     return data
 
 
-def store(d):
-    d["updated"] = time.time_ns() // 1000000
+def store(d, sent_draft=None):
+    previous = d.get("updated", 0)
+    updated = max(previous + 1, time.time_ns() // 1000000)
     with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute(
+            "SELECT updated FROM chats WHERE id=?", (d["id"],)
+        ).fetchone()
+        if (existing[0] if existing else 0) != previous:
+            raise ValueError("Чат изменился в другом окне. Откройте его заново.")
+        if sent_draft:
+            key, rev = sent_draft
+            if (
+                db.execute(
+                    "DELETE FROM drafts WHERE id=? AND rev=?", (key, rev)
+                ).rowcount
+                != 1
+            ):
+                raise ValueError(
+                    "Черновик изменился в другом окне. Проверьте текст перед отправкой."
+                )
         db.execute(
             """INSERT INTO chats(id,title,folder,model,effort,mode,updated,resume,body)
         VALUES(:id,:title,:folder,:model,:effort,:mode,:updated,:resume,:body)
         ON CONFLICT(id) DO UPDATE SET model=excluded.model,effort=excluded.effort,
         mode=excluded.mode,updated=excluded.updated,resume=excluded.resume,body=excluded.body""",
-            {**d, "body": json.dumps(d["body"], ensure_ascii=False)},
+            {
+                **d,
+                "updated": updated,
+                "body": json.dumps(d["body"], ensure_ascii=False),
+            },
         )
+        size = db.execute(
+            "SELECT COUNT(*) FROM search_text WHERE chat=?", (d["id"],)
+        ).fetchone()[0]
+        index_messages(db, d["id"], d["body"], size)
+    d["updated"] = updated
 
 
 def new_session():
     return str(uuid.uuid4())
+
+
+def claim_turn(key):
+    """Reserve this chat across independent Windows launchers until the handle closes."""
+    if os.name != "nt":
+        return None
+    path = Path(tempfile.gettempdir()) / f"claude-gpt-{uuid.UUID(key)}.turn"
+    try:
+        return open(
+            path, "xb", opener=lambda name, flags: os.open(name, flags | os.O_TEMPORARY)
+        )
+    except (FileExistsError, PermissionError) as exc:
+        raise ValueError(
+            "Этот чат уже занят в другом окне. Дождитесь окончания ответа."
+        ) from exc
+
+
+features = panel.engine["features"]
+
+
+def goal_path(key):
+    return STORE / "goals" / (str(uuid.UUID(key)) + ".json")
+
+
+def get_goal(key):
+    return features["read"](goal_path(key)) or None
+
+
+def modify_goal(key, op, **args):
+    return features["goal_op"](goal_path(key), op, **args)
+
+
+def options_for(key, folder):
+    return features["resolve"](
+        folder,
+        goal_path(key) if get_goal(key) else None,
+        runtime()["permissions.defaultMode"] == "plan",
+    )
 
 
 def runtime():
@@ -228,7 +397,9 @@ def command(d, *, terminal=False):
     v = runtime()
     requested = v["permissions.defaultMode"]
     permission = (
-        requested if requested in ("plan", "acceptEdits", "dontAsk") else "manual"
+        requested
+        if requested in ("plan", "acceptEdits", "dontAsk", "bypassPermissions")
+        else "manual"
     )
     env = os.environ.copy()
     aot = ROOT / "aot/claude.aot.exe"
@@ -301,6 +472,8 @@ def command(d, *, terminal=False):
 
 class Turn:
     def __init__(self, d, parts):
+        self.claim = None
+        self.previous = d.get("updated")
         self.data = d
         self.parts = parts
         self.msg = {
@@ -325,7 +498,9 @@ class Turn:
         self.blocks = []
         self.received = False
         self.finished = False
-        self.started = time.monotonic()
+        self.started = self.round_start = time.monotonic()
+        self.rounds = 0
+        self.round_tokens = 0
         self.sound = runtime()["ui.sound"]
 
     def send(self, value):
@@ -559,6 +734,10 @@ class Turn:
             )
         elif kind == "result":
             self.finished = True
+            usage = o.get("usage") or {}
+            self.round_tokens = sum(
+                usage.get(k) or 0 for k in ("input_tokens", "output_tokens")
+            )
             self.msg["seconds"] = round(time.monotonic() - self.started, 1)
             if not self.msg.get("tokens") and o.get("usage"):
                 self.msg["tokens"] = sum(
@@ -586,6 +765,11 @@ class Turn:
                 "tools": len(o.get("tools") or []),
                 "skills": len(o.get("skills") or []),
                 "plugins": len(o.get("plugins") or []),
+                "connections": [
+                    {"name": x.get("name", ""), "status": x.get("status", "")}
+                    for x in o.get("mcp_servers", [])
+                ],
+                "mode": runtime()["ui.codeMode"],
                 "mcp": sum(
                     m.get("status") == "connected" for m in o.get("mcp_servers", [])
                 ),
@@ -611,18 +795,24 @@ class Turn:
                 key = self.data["id"]
                 # A session-id becomes --resume after turn one. All other
                 # startup options must match to reuse a live engine.
+                options = options_for(key, self.data["folder"])
                 signature = (
+                    json.dumps(options, sort_keys=True),
                     tuple(cmd[:-2]),
                     hashlib.sha256(panel.PROFILE.read_bytes()).digest(),
                 )
                 engine = SESSIONS.get(key)
                 if engine and (
-                    engine.signature != signature or engine.proc.poll() is not None
+                    engine.signature != signature
+                    or engine.proc.poll() is not None
+                    or engine.updated != self.previous
                 ):
                     engine.close()
                     engine = None
                 if not engine:
-                    engine = Session(key, cmd, env, self.data["folder"], signature)
+                    engine = Session(
+                        key, cmd, env, self.data["folder"], signature, options
+                    )
                 try:
                     engine.submit(self)
                 except Exception:
@@ -640,14 +830,52 @@ class Turn:
                 self.msg["error"] = (
                     str(e)
                     if type(e) is ValueError and re.match("[А-Я]", str(e))
-                    else "Не удалось запустить ClawGod. Проверьте установку Claude GPT."
+                    else "Не удалось запустить ClawGod. Проверьте установку OpenCodex."
                 )
                 self.finish()
+
+    def next_goal_turn(self):
+        key = self.data["id"]
+        goal = get_goal(key)
+        if not goal:
+            return False
+        elapsed = round(time.monotonic() - self.round_start)
+        goal = modify_goal(key, "usage", tokens=self.round_tokens, seconds=elapsed)
+        if goal["status"] != "active":
+            return False
+        v = runtime()
+        if (
+            self.msg["error"]
+            or self.rounds >= v["ui.goalRounds"]
+            or v["permissions.defaultMode"] == "plan"
+        ):
+            modify_goal(key, "status", status="paused")
+            return False
+        self.rounds += 1
+        self.msg["steps"].append(
+            {
+                "name": "Цель",
+                "state": "done",
+                "label": "Продолжение " + str(self.rounds),
+            }
+        )
+        self.parts = [{"type": "text", "text": goal_prompt(goal)}]
+        self.finished = False
+        self.round_start = time.monotonic()
+        self.buffer = ""
+        return True
 
     def finish(self):
         d = self.data
         if JOBS.get(d["id"]) is not self:
             return
+        if (self.stopped or self.msg["error"]) and (get_goal(d["id"]) or {}).get(
+            "status"
+        ) == "active":
+            try:
+                modify_goal(d["id"], "status", status="paused")
+            except (ValueError, OSError):
+                pass
         if self.stopped:
             self.msg["error"] = "Ответ остановлен."
         for item in self.msg["steps"]:
@@ -661,7 +889,12 @@ class Turn:
         d["body"].append(self.msg)
         try:
             store(d)
+            session = SESSIONS.get(d["id"])
+            if session:
+                session.updated = d["updated"]
         finally:
+            if self.claim:
+                self.claim.close()
             JOBS.pop(d["id"], None)
         if self.finished and not self.stopped and self.sound and os.name == "nt":
             import winsound
@@ -675,13 +908,14 @@ class Turn:
 class Session:
     """One native stream per conversation. A result ends a turn, not the process."""
 
-    def __init__(self, key, cmd, env, folder, signature):
+    def __init__(self, key, cmd, env, folder, signature, options):
         self.key = key
         self.signature = signature
+        self.updated = None
         self.turn = None
         self.idle = None
         self.engine = None
-        self.bridge = panel.engine["Bridge"](panel.PROFILE)
+        self.bridge = panel.engine["Bridge"](panel.PROFILE, options)
         try:
             self.bridge.apply(env, cmd)
             self.proc = subprocess.Popen(
@@ -763,7 +997,19 @@ class Session:
                             continue
                         if self.key in JOBS:
                             continue
-                        job = self.turn = JOBS[self.key] = Turn(load(self.key), [])
+                        claim = claim_turn(self.key)
+                        try:
+                            data = load(self.key)
+                            if data["updated"] != self.updated:
+                                if claim:
+                                    claim.close()
+                                break
+                            job = self.turn = JOBS[self.key] = Turn(data, [])
+                            job.claim = claim
+                        except Exception:
+                            if claim:
+                                claim.close()
+                            raise
                         job.proc = self.proc
                         if self.engine:
                             job.msg["engine"] = self.engine
@@ -773,6 +1019,9 @@ class Session:
                         continue
                     job.consume(o)
                     self.engine = job.msg.get("engine")
+                    if job.finished and job.next_goal_turn():
+                        self.submit(job)
+                        continue
                     if job.finished or job.stopped:
                         self.turn = None
                         job.finish()
@@ -795,13 +1044,32 @@ class Session:
             self.proc.stdout.close()
 
 
+def goal_prompt(goal):
+    return (
+        "Work toward this user goal: "
+        + goal["objective"]
+        + "\nVerify each requirement before marking it complete. Call the available update_goal tool (possibly namespaced) with status complete after verification, blocked with a reason if user input is required, or waiting for a named background result. Use codemode and api('goal') to discover it if necessary. Do not poll."
+    )
+
+
 def start(req):
+    key = req.get("id")
+    if key in JOBS:
+        raise ValueError("Дождитесь окончания ответа.")
+    claim = claim_turn(key) if key else None
+    try:
+        return start_claimed(req, claim)
+    except Exception:
+        if claim:
+            claim.close()
+        raise
+
+
+def start_claimed(req, claim):
     key = req.get("id")
     model, effort = req["model"], req["effort"]
     if model not in MODELS or effort not in EFFORTS:
         raise ValueError("Проверьте параметры чата.")
-    if key in JOBS:
-        raise ValueError("Дождитесь окончания ответа.")
     if len(JOBS) >= runtime()["ui.parallelChats"]:
         raise ValueError(
             "Достигнут лимит одновременных запросов. Измените его в разделе «Агент проекта»."
@@ -825,16 +1093,65 @@ def start(req):
         }
     if d["folder"] and not Path(d["folder"]).is_dir():
         raise ValueError("Папка проекта недоступна.")
+    key = d["id"]
+    task = req.get("objective")
+    goal = get_goal(key)
+    if task:
+        if runtime()["permissions.defaultMode"] == "plan":
+            raise ValueError("Для автоматической цели выйдите из режима планирования.")
+        if not isinstance(task, str) or len(task) > 8000:
+            raise ValueError("Цель должна быть короче 8001 символа.")
+        if goal and goal["status"] != "complete" and not req.get("replace"):
+            raise ValueError("Подтвердите замену текущей цели.")
+        goal = modify_goal(
+            key, "replace", objective=task, budget=runtime()["ui.goalBudget"] or None
+        )
+    elif req.get("resumeGoal") or (goal and goal["status"] == "waiting"):
+        goal = modify_goal(key, "status", status="active")
+    if goal and goal["status"] == "active":
+        if task and text.startswith("/create-goal "):
+            parts.append(
+                {
+                    "type": "text",
+                    "text": "First turn this objective into verifiable completion checks, then execute and audit each check.",
+                }
+            )
+        parts.append({"type": "text", "text": goal_prompt(goal)})
     d.update(model=model, effort=effort, mode="agent")
+    if task or req.get("resumeGoal"):
+        parts = [b for b in parts if b.get("type") != "text" or b.get("text") != text]
     d["body"].append({"role": "user", "text": text, "images": req.get("images", [])})
-    store(d)
-    job = JOBS[d["id"]] = Turn(d, parts)
-    threading.Thread(target=job.run, daemon=True).start()
-    return {"id": d["id"], "updated": d["updated"], "history": history()}
+    sent = (
+        (req.get("id") or "@" + d["folder"], req["draftRev"])
+        if req.get("draftRev")
+        else None
+    )
+    job = Turn(d, parts)
+    job.claim = claim or claim_turn(key)
+    JOBS[key] = job
+    try:
+        store(d, sent)
+        threading.Thread(target=job.run, daemon=True).start()
+    except Exception:
+        JOBS.pop(key, None)
+        if job.claim:
+            job.claim.close()
+        raise
+    return {
+        "id": d["id"],
+        "goal": get_goal(key),
+        "updated": d["updated"],
+        "history": history(),
+    }
 
 
 def action(req):
     if req.get("panel") is True:
+        if req.get("op") == "features":
+            folder = req.get("folder", "")
+            if folder and folder not in PROJECTS:
+                raise ValueError("Выберите проект.")
+            return features["files"](ROOT, folder, req)
         return panel.action(req)
     op = req["op"]
     key = req.get("id")
@@ -842,7 +1159,23 @@ def action(req):
         startup = (
             sys.argv[1] if sys.argv[1:] in (["--projects"], ["--bookmarks"]) else ""
         )
-        return dict(startup=startup, history=history(), jobs=running(), **preferences())
+        return dict(
+            startup=startup,
+            history=history(),
+            jobs=running(),
+            drafts=draft_keys(),
+            **preferences(),
+        )
+    if op in ("draft", "writeDraft"):
+        return draft(req)
+    if op == "goal":
+        load(key)
+        action = req.get("action")
+        if action == "clear":
+            return {"goal": modify_goal(key, "clear")}
+        if action == "pause":
+            return {"goal": modify_goal(key, "status", status="paused")}
+        return {"goal": get_goal(key)}
     if op == "jobs":
         return {"jobs": running(), "history": history()}
     if op == "prefs":
@@ -882,6 +1215,7 @@ def action(req):
     if op == "read":
         d = load(key)
         return {
+            "goal": get_goal(key),
             "body": [public(m) for m in d["body"]],
             "busy": key in JOBS,
             "updated": d["updated"],
@@ -893,7 +1227,7 @@ def action(req):
         if not d["resume"]:
             raise ValueError("Сначала отправьте сообщение агенту.")
         cmd, env = command(d, terminal=True)
-        bridge = panel.engine["Bridge"](panel.PROFILE)
+        bridge = panel.engine["Bridge"](panel.PROFILE, options_for(key, d["folder"]))
         try:
             bridge.apply(env, cmd)
             proc = subprocess.Popen(
@@ -926,27 +1260,26 @@ def action(req):
                     raise ValueError("Введите название чата.")
                 db.execute("UPDATE chats SET title=? WHERE id=?", (title, key))
             else:
-                if key in SESSIONS:
-                    SESSIONS[key].close()
-                db.execute("DELETE FROM chats WHERE id=?", (key,))
+                claim = claim_turn(key)
+                try:
+                    if key in SESSIONS:
+                        SESSIONS[key].close()
+                    db.execute("DELETE FROM chats WHERE id=?", (key,))
+                    goal_path(key).unlink(missing_ok=True)
+                    db.commit()
+                finally:
+                    if claim:
+                        claim.close()
         return {"history": history()}
     if op == "find":
-        q = req["q"].strip().casefold()
-        with database() as db:
-            return {
-                "ids": [
-                    r["id"]
-                    for r in db.execute("SELECT id,title,body FROM chats")
-                    if q in r["title"].casefold()
-                    or any(q in msg["text"].casefold() for msg in json.loads(r["body"]))
-                ]
-            }
+        return find(req["q"])
     job = JOBS.get(key)
     if not job:
         if op == "poll":
             d = load(key)
             return {
                 "done": True,
+                "goal": get_goal(key),
                 "msg": public(d["body"][-1]),
                 "updated": d["updated"],
                 "history": history(),
@@ -981,6 +1314,15 @@ class ChatHandler(panel.Handler):
         "/panel.js": ("../panel/panel.js", "text/javascript"),
         "/chat.css": ("chat.css", "text/css"),
         "/chat.js": ("chat.js", "text/javascript"),
+        **{
+            "/art/" + name: ("art/" + name, mime)
+            for mime, names in {
+                "image/png": ["fox.png"],
+                "image/gif": ["think.gif", "ask.gif", "done.gif"],
+                "video/webm": ["aurora.webm", "orbit.webm"],
+            }.items()
+            for name in names
+        },
     }
     limit = 18 * 1024**2
     dispatch = staticmethod(action)

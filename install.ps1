@@ -17,4 +17,4 @@ if (!$NoPath) {
     }
 }
 if ($bin -notin ($env:Path -split ';')) { $env:Path += ';' + $bin }
-Write-Host 'Ready. Run claude-gpt-login, then claude-gpt.'
+Write-Host 'Ready. Run claude-gpt-login, then opencodex or opencodex-cli.'

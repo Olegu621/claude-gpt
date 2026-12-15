@@ -52,19 +52,19 @@ def main():
         "plugins": (
             "panel.py",
             "claude-gpt-settings",
-            "Плагины Claude GPT открыты в отдельном окне.",
+            "Плагины OpenCodex открыты в отдельном окне.",
         ),
         "settings": (
             "panel.py",
             "claude-gpt-settings",
-            "Настройки Claude GPT открыты в отдельном окне.",
+            "Настройки OpenCodex открыты в отдельном окне.",
         ),
         "projects": (
             "chat.py",
             "claude-gpt-chat",
-            "Открыт выбор проекта в Claude GPT.",
+            "Открыт выбор проекта в OpenCodex.",
         ),
-        "bookmarks": ("chat.py", "claude-gpt-chat", "Открыты закладки в Claude GPT."),
+        "bookmarks": ("chat.py", "claude-gpt-chat", "Открыты закладки в OpenCodex."),
     }[tag]
     script = root / filename
     args = ["--" + tag] if filename == "chat.py" or tag == "plugins" else []

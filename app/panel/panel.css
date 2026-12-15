@@ -716,3 +716,84 @@ dialog .line {
   font-size: 13px;
   padding: 7px 10px;
 }
+
+.featureArea .line,
+.mcpRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.featureArea .path {
+  display: block;
+  overflow-wrap: anywhere;
+  opacity: 0.72;
+  margin: 12px 0;
+}
+.featureArea .systemEditor {
+  width: 100%;
+  min-height: 290px;
+  font:
+    14px/1.6 Consolas,
+    monospace;
+  padding: 16px;
+  resize: vertical;
+}
+.mcpForm {
+  display: grid;
+  grid-template-columns: 1fr 140px;
+  gap: 10px;
+  margin: 20px 0;
+}
+.mcpForm input,
+.mcpRow select {
+  width: 100%;
+  min-width: 0;
+}
+.mcpForm input:nth-child(n + 3) {
+  grid-column: 1/-1;
+}
+.mcpForm button {
+  justify-self: start;
+}
+.mcpRow,
+.mcpStatus {
+  border-bottom: 1px solid #879c9c42;
+  padding: 14px 0;
+}
+.mcpStatus {
+  font-size: 13px;
+}
+.mcpRow div {
+  flex: 1;
+  min-width: 105px;
+  overflow-wrap: anywhere;
+}
+.mcpRow select {
+  width: 170px;
+}
+.mcpRow small {
+  display: block;
+  opacity: 0.75;
+}
+#scroll .primary {
+  background: #087667;
+  color: white;
+  border: 1px solid transparent;
+}
+.brand img {
+  width: 42px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .motion .card,
+  .motion .featureArea,
+  .motion .pluginItem {
+    animation: appear 0.24s ease-out both;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}

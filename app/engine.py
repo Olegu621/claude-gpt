@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -95,7 +96,7 @@ def manage(root, req):
                 {
                     "name": name,
                     "version": "1.0.0",
-                    "description": "Моё расширение Claude GPT",
+                    "description": "Моё расширение OpenCodex",
                 },
                 ensure_ascii=False,
             ),
@@ -156,6 +157,9 @@ def plugin_args(root):
     ]
 
 
+features = runpy.run_path(str(ROOT / "features.py"))
+
+
 def tool_args(root, values, plan, *, terminal=False):
     """Use one native ClawGod tool policy in chat, forks and PowerShell."""
     args = []
@@ -189,32 +193,39 @@ def tool_args(root, values, plan, *, terminal=False):
     return args
 
 
+def permission_override(args):
+    mode = None
+    for i, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg == "--permission-mode" and i + 1 < len(args):
+            mode = args[i + 1]
+        elif arg.startswith("--permission-mode="):
+            mode = arg.split("=", 1)[1]
+    return mode
+
+
 def terminal_args(root, profile, args):
     data = json.loads(profile.read_bytes())
     prefs = root / "panel-prefs.json"
     values = {}
     if prefs.is_file():
         values = {"ui." + k: v for k, v in json.loads(prefs.read_bytes()).items()}
-    mode = data.get("permissions", {}).get("defaultMode")
-    explicit = False
-    for i, arg in enumerate(args):
-        if arg == "--":
-            break
-        if arg == "--permission-mode" and i + 1 < len(args):
-            mode, explicit = args[i + 1], True
-        elif arg.startswith("--permission-mode="):
-            mode, explicit = arg.split("=", 1)[1], True
+    explicit = permission_override(args)
+    mode = explicit or data.get("permissions", {}).get("defaultMode")
     plan = mode == "plan"
     flags = tool_args(root, values, plan, terminal=True)
     # End variadic tool arguments before a possible positional user prompt.
     flags += ["--settings", str(profile)]
-    if plan and not explicit:
-        flags += ["--permission-mode", "plan"]
+    if mode in ("plan", "bypassPermissions") and explicit is None:
+        flags += ["--permission-mode", mode]
     return [*flags, *args], plan
 
 
 class Bridge:
-    def __init__(self, profile=PROFILE):
+    def __init__(self, profile=PROFILE, options=None):
+        self.options = options or features["resolve"](str(Path.cwd()))
+        self.extra = None
         self.profile = profile
         self.temp = None
         base = json.loads(profile.read_bytes())["env"]["ANTHROPIC_BASE_URL"]
@@ -222,6 +233,10 @@ class Bridge:
             raise ValueError("Нужен локальный профиль LiteLLM.")
         self.proc = subprocess.Popen(
             ["node", str(ROOT / "engine/bridge.mjs"), base],
+            env={
+                **os.environ,
+                "OPENCODEX_FEATURES": json.dumps(self.options["policy"]),
+            },
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -239,10 +254,53 @@ class Bridge:
         # --settings env has precedence over inherited variables in ClawGod.
         # Keep the effective settings file private and scoped to this process.
         data = json.loads(self.profile.read_bytes())
+        # Scope the launch warning preference to this app's runtime profile.
+        if (
+            data.get("permissions", {}).get("defaultMode") == "bypassPermissions"
+            and permission_override(cmd) == "bypassPermissions"
+        ):
+            data["skipDangerousModePermissionPrompt"] = True
         for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
             if key in data["env"]:
                 env[key] = data["env"].pop(key)
         data["env"].update(ANTHROPIC_BASE_URL=self.url, ENABLE_TOOL_SEARCH="false")
+        opts = self.options
+        if opts.get("lens"):
+            modules = ROOT / "engine/node_modules"
+            entries = [modules / "@ast-grep/cli-win32-x64-msvc", modules / ".bin"]
+            env["PATH"] = os.pathsep.join(
+                [*(str(p) for p in entries if p.is_dir()), env.get("PATH", "")]
+            )
+        if opts.get("append"):
+            cmd += ["--append-system-prompt-file", opts["append"]]
+        if opts.get("native"):
+            with tempfile.NamedTemporaryFile(
+                "w",
+                dir=self.profile.parent,
+                suffix=".json",
+                prefix="opencodex-mcp-",
+                encoding="utf-8",
+                delete=False,
+            ) as f:
+                self.extra = Path(f.name)
+                json.dump({"mcpServers": opts["native"]}, f)
+            cmd += ["--mcp-config", str(self.extra)]
+        if opts.get("lens"):
+            tool = (
+                ROOT / "engine/node_modules/pi-lens/dist/mcp/analyze-cli.js"
+            ).as_posix()
+            data.setdefault("hooks", {}).setdefault("PostToolUse", []).append(
+                {
+                    "matcher": "^(Edit|Write|MultiEdit)$",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": f'node "{tool}" --hook',
+                            "timeout": 40,
+                        }
+                    ],
+                }
+            )
         with tempfile.NamedTemporaryFile(
             "w",
             dir=self.profile.parent,
@@ -257,6 +315,8 @@ class Bridge:
         env.update(ANTHROPIC_BASE_URL=self.url, ENABLE_TOOL_SEARCH="false")
 
     def close(self):
+        if self.extra:
+            self.extra.unlink(missing_ok=True)
         if self.temp:
             self.temp.unlink(missing_ok=True)
         self.proc.stdin.close()
@@ -279,9 +339,9 @@ def terminal(args):
         env["CLAUDE_CODE_EXECPATH"] = str(local / "claude.aot.orig.exe")
     else:
         cmd = [shutil.which("clawgod") or shutil.which("claude") or "claude"]
-    flags, _ = terminal_args(ROOT, PROFILE, args)
+    flags, plan = terminal_args(ROOT, PROFILE, args)
     cmd += flags
-    bridge = Bridge()
+    bridge = Bridge(PROFILE, features["resolve"](str(Path.cwd()), plan=plan))
     try:
         bridge.apply(env, cmd)
         return subprocess.call(cmd, env=env)

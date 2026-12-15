@@ -13,7 +13,7 @@ base = Path.home() / ".config/litellm/chatgpt"
 slots = base / "accounts"
 status = base / "enroll-status.txt"
 url = "https://auth.openai.com/codex/device"
-title = "Claude GPT  •  Вход в ChatGPT"
+title = "OpenCodex  •  Вход в ChatGPT"
 mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\ClaudeGPTLoginSingle")
 if ctypes.windll.kernel32.GetLastError() == 183:
     win = ctypes.windll.user32.FindWindowW(None, title)

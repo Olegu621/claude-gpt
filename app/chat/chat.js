@@ -4,6 +4,7 @@ const token = location.hash.slice(1) || sessionStorage.getItem("chat");
 if (token) sessionStorage.setItem("chat", token);
 history.replaceState(null, "", "/");
 const shapes = {
+  target: "M12 3a9 9 0 1 0 9 9 M12 7a5 5 0 1 0 5 5 M12 12 21 3 M16 3h5v5",
   bookmark: "M6 3h12v18l-6-4-6 4z",
   focus:
     "M8 3H3v5M16 3h5v5M3 16v5h5m8 0h5v-5 M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
@@ -48,27 +49,6 @@ function icon(name) {
   s.append(p);
   return s;
 }
-function drawMark() {
-  const svg = $("mark"),
-    ns = svg.namespaceURI;
-  for (let n = 0; n < 40; n++) {
-    const t = (n * Math.PI) / 40,
-      p = document.createElementNS(ns, "path");
-    let d = "";
-    for (let i = 0; i <= 100; i++) {
-      const a = (i / 100) * Math.PI * 2,
-        x = 40 * Math.cos(a),
-        y = (14 + 4 * Math.sin(t * 4)) * Math.sin(a),
-        z = Math.cos(a * 2 + t * 2) * 4;
-      const u = (x * Math.cos(t) - y * Math.sin(t)) * 1.12,
-        v = (x * Math.sin(t) + y * Math.cos(t)) * 0.93 + z;
-      d += (i ? "L" : "M") + u.toFixed(2) + " " + v.toFixed(2);
-    }
-    p.setAttribute("d", d + "Z");
-    p.setAttribute("opacity", 0.44 + 0.36 * Math.sin(t));
-    svg.append(p);
-  }
-}
 function el(tag, cls = "", text = "") {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -93,7 +73,7 @@ document.querySelectorAll("[data-icon]").forEach((e) => {
   e.prepend(icon(e.dataset.icon));
   if (e.title) e.setAttribute("aria-label", e.title);
 });
-drawMark();
+
 const chat = $("canvas"),
   box = $("input"),
   menu = $("menu"),
@@ -147,7 +127,7 @@ async function api(op, args = {}) {
     headers: { "X-Panel": token, "Content-Type": "application/json" },
     body: JSON.stringify({ op, ...args }),
   });
-  if (res.status === 403) throw Error("Откройте Claude GPT заново.");
+  if (res.status === 403) throw Error("Откройте OpenCodex заново.");
   if (res.status === 413) throw Error("Слишком большой объём вложений.");
   const data = await res.json();
   if (!res.ok) throw Error(data.error || "Не удалось выполнить действие.");
@@ -382,6 +362,7 @@ function applyTheme() {
   root.classList.toggle("wrapCode", u.wrap);
   root.classList.toggle("hideHints", !u.hints);
   $("mark").style.display = u.welcome ? "" : "none";
+  updateArt();
   $("suggestions").hidden = !u.suggestions;
   $("hint").textContent =
     u.submit === "ctrlEnter"
@@ -423,10 +404,212 @@ $("expand").onclick = $("collapse").onclick = toggle;
 function resize() {
   box.style.height = "auto";
   box.style.height = Math.min(innerHeight * 0.28, box.scrollHeight) + "px";
+  saveDraft();
   $("send").disabled = !!loading || (!job && !box.value.trim() && !imgs.length);
 }
-box.oninput = resize;
+const commands = [
+  ["settings", "settings", "Настройки"],
+  ["projects", "folder", "Выбрать проект"],
+  ["goal", "target", "Поставить цель или управлять ею"],
+  ["create-goal", "target", "Сформулировать и выполнить цель"],
+  ["focus", "focus", "Переключить фокус"],
+  ["bookmarks", "bookmark", "Закладки"],
+  ["login", "new", "Добавить аккаунт"],
+  ["plugins", "settings", "Плагины ClawGod"],
+  ["mcp", "code", "Серверы MCP"],
+  ["system", "new", "Системные инструкции"],
+  ["lens", "search", "Анализ проекта"],
+  ["new", "chat", "Новый чат"],
+];
+let commandIndex = 0;
+const palette = $("commands");
+function closeCommands() {
+  palette.hidden = true;
+  box.removeAttribute("aria-activedescendant");
+}
+function selectCommand(i) {
+  const rows = palette.children;
+  if (!rows.length) return;
+  rows[commandIndex]?.setAttribute("aria-selected", "false");
+  commandIndex = (i + rows.length) % rows.length;
+  const row = rows[commandIndex];
+  row.setAttribute("aria-selected", "true");
+  box.setAttribute("aria-activedescendant", row.id);
+  if (row.offsetTop < palette.scrollTop) palette.scrollTop = row.offsetTop;
+  else if (
+    row.offsetTop + row.offsetHeight >
+    palette.scrollTop + palette.clientHeight
+  )
+    palette.scrollTop = row.offsetTop + row.offsetHeight - palette.clientHeight;
+}
+function showCommands() {
+  const value = box.value;
+  if (job || loading || imgs.length || !/^\/[\p{L}-]*$/u.test(value))
+    return closeCommands();
+  const q = value.slice(1).toLowerCase();
+  const options = commands.filter(
+    ([cmd, , label]) => cmd.startsWith(q) || label.toLowerCase().includes(q),
+  );
+  if (!options.length) return closeCommands();
+  palette.replaceChildren();
+  for (const [cmd, ic, label] of options) {
+    const b = button(ic, "/" + cmd, () => {
+      closeCommands();
+      box.focus();
+      box.value = "/" + cmd + (cmd === "create-goal" ? " " : "");
+      resize();
+      if (cmd !== "create-goal") send();
+    });
+    b.tabIndex = -1;
+    b.setAttribute("role", "option");
+    b.id = "cmd-" + cmd;
+    b.append(el("small", "cut", label));
+    b.onmousedown = (e) => e.preventDefault();
+    palette.append(b);
+  }
+  const scale = config.ui.scale / 100;
+  const top = $("composer").getBoundingClientRect().top / scale;
+  palette.style.maxHeight = Math.min(292, Math.max(84, top - 18)) + "px";
+  palette.hidden = false;
+  selectCommand(0);
+}
+box.oninput = () => {
+  resize();
+  showCommands();
+};
+box.onblur = closeCommands;
+const narrowWindow = matchMedia("(max-width:780px)");
+narrowWindow.addEventListener("change", (e) => {
+  document.body.classList.toggle("minimal", e.matches);
+});
+window.addEventListener("resize", () => {
+  if (!palette.hidden) showCommands();
+});
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+function animated() {
+  return (
+    config.ui.motion &&
+    !config.ui.prefersReducedMotion &&
+    !reducedMotion.matches
+  );
+}
+function updateArt() {
+  const v = $("aurora");
+  if (!config) return;
+  const active =
+    !current &&
+    animated() &&
+    config.ui.welcome &&
+    config.ui.aurora &&
+    !document.hidden;
+  const src =
+    config.ui.sky === "orbit" ? "/art/orbit.webm" : "/art/aurora.webm";
+  if (active && v.getAttribute("src") !== src) {
+    v.src = src;
+    v.muted = true;
+  }
+  if (active && v.paused)
+    v.play().catch(() => {
+      v.hidden = true;
+    });
+  if (!active) v.pause();
+  v.hidden = !active;
+}
+document.addEventListener("visibilitychange", updateArt);
+reducedMotion.addEventListener("change", updateArt);
+let goal = null;
+const goalNames = {
+  active: "В работе",
+  paused: "Пауза",
+  complete: "Готово",
+  blocked: "Нужен ответ",
+  budgetLimited: "Лимит токенов",
+  waiting: "Ожидание",
+};
+async function goalAction(action) {
+  if (!current) return;
+  if (
+    action === "clear" &&
+    !(await dialog("Убрать цель?", goal.objective, "Убрать"))
+  )
+    return;
+  goal = (await api("goal", { id: current, action })).goal;
+  showGoal();
+}
+function showGoal() {
+  const bar = $("goalBar");
+  bar.replaceChildren();
+  bar.hidden = !goal;
+  if (!goal) return;
+  const info = button(
+    "target",
+    goalNames[goal.status] + " · " + goal.objective,
+    () => goalMenu(info),
+    "goalText",
+  );
+  info.title = goal.objective;
+  bar.append(
+    info,
+    el(
+      "small",
+      "",
+      goal.usage.tokensUsed.toLocaleString("ru-RU") +
+        (goal.tokenBudget
+          ? " / " + goal.tokenBudget.toLocaleString("ru-RU")
+          : "") +
+        " ток.",
+    ),
+  );
+  if (goal.status === "active")
+    bar.append(button(null, "Пауза", () => goalAction("pause")));
+  else if (!job && ["paused", "blocked", "waiting"].includes(goal.status))
+    bar.append(button(null, "Продолжить", () => send("/goal resume")));
+  bar.append(tool("x", "Убрать цель", () => goalAction("clear")));
+}
+async function goalMenu(anchor = $("goalButton")) {
+  if (!goal) {
+    if (job) return toast("Дождитесь окончания ответа.");
+    const original = box.value;
+    const pending = dialog(
+      "Поставить цель",
+      "Агент проверит результат и сможет продолжить работу сам. Дополнительные запросы расходуют лимит. Сейчас разрешено продолжений: " +
+        config.ui.goalRounds +
+        ".",
+      "Начать",
+      original,
+    );
+    $("entry").placeholder = "Что сделать и как проверить результат?";
+    const objective = await pending;
+    if (typeof objective === "string" && objective.trim() && !job) {
+      box.value = "/goal " + objective.trim();
+      resize();
+      await send();
+    }
+    return;
+  }
+  pop(anchor, [
+    heading(goalNames[goal.status] + " · " + goal.usage.activeSeconds + " с"),
+    el("div", "engineInfo", goal.objective),
+    ...(goal.blockedReason || goal.waitingReason
+      ? [el("div", "engineInfo", goal.blockedReason || goal.waitingReason)]
+      : []),
+    option("copy", "Копировать цель", () => copy(goal.objective)),
+    option("trash", "Убрать цель", () => goalAction("clear")),
+  ]);
+}
+$("goalButton").onclick = () => goalMenu();
 function compose() {
+  updateArt();
+  showGoal();
+  const full = config.ui["permissions.defaultMode"] === "bypassPermissions";
+  const engineMode =
+    config.ui.codeMode === "only" ? "Только Code Mode" : "ClawGod · Гибридный";
+  $("mode").querySelector("span").textContent = full
+    ? "Полный доступ"
+    : engineMode;
+  $("mode").title = full
+    ? engineMode + " · Команды и правка файлов без подтверждения"
+    : "Инструменты агента и Code Mode";
   $("model").querySelector("span").textContent = modelName(model);
   $("effort").querySelector("span").textContent = levels[effort];
   $("project").querySelector("span").textContent = folder
@@ -462,9 +645,7 @@ function compose() {
     ],
   ];
   document.title =
-    job && config.ui.progressTitle
-      ? "Работаю · Claude GPT"
-      : "Claude GPT • Чат";
+    job && config.ui.progressTitle ? "Работаю · OpenCodex" : "OpenCodex • Чат";
   for (const [ic, label, s] of samples)
     $("suggestions").append(
       button(ic, label, () => {
@@ -509,7 +690,14 @@ $("effort").onclick = () =>
   ]);
 $("mode").onclick = () =>
   pop($("mode"), [
-    heading("Агент ClawGod · Только Code Mode"),
+    heading(
+      config.ui.codeMode === "only"
+        ? "Только Code Mode"
+        : "Инструменты + Code Mode",
+    ),
+    option("target", "Цель агента", () => goalMenu()),
+    option("code", "Серверы MCP", () => settings("mcp")),
+    option("new", "Инструкции", () => settings("system")),
     option("settings", "Плагины", () => settings("plugins")),
     option("agent", "Инструменты и шаги", () => settings("agent")),
     option("folder", "Доступ и разрешения", () => settings("safety")),
@@ -580,7 +768,15 @@ function settings(section = "model") {
   $("returnChat").textContent = "←  Вернуться к агенту";
   dlg.showModal();
   const go = () =>
-    frame.contentWindow.postMessage({ section }, location.origin);
+    frame.contentWindow.postMessage(
+      {
+        section,
+        folder,
+        connections:
+          messages.findLast((m) => m.engine)?.engine.connections || [],
+      },
+      location.origin,
+    );
   if (!frame.getAttribute("src")) {
     frame.onload = go;
     frame.src = "/settings#" + token;
@@ -628,7 +824,14 @@ $("settings").onclick = settings;
 function paths() {
   return [
     ...new Set(
-      [...config.paths, folder, ...list.map((x) => x.folder)].filter(Boolean),
+      [
+        ...config.paths,
+        folder,
+        ...list.map((x) => x.folder),
+        ...[...draftKeys]
+          .filter((k) => k.startsWith("@"))
+          .map((k) => k.slice(1)),
+      ].filter(Boolean),
     ),
   ];
 }
@@ -653,6 +856,8 @@ function library() {
       path === folder ? "active" : "",
     );
     b.title = path;
+    if (draftKeys.has("@" + path))
+      b.append(el("small", "draftBadge", "Черновик"));
     if (addon("sidebar")) {
       const pinned = config.paths.includes(path);
       if (pinned) b.append(icon("pin"));
@@ -700,6 +905,7 @@ function library() {
         .filter(
           (x, i) =>
             i < config.ui.recentCount ||
+            draftKeys.has(x.id) ||
             x.id === current ||
             Object.hasOwn(running, x.id),
         );
@@ -715,7 +921,9 @@ function library() {
       );
       b.title = row.title;
       setContext(b, () => chatMenu(row, wrap));
-      if (config.ui.chatTimes || Object.hasOwn(running, row.id))
+      if (draftKeys.has(row.id) && !Object.hasOwn(running, row.id))
+        b.append(el("small", "draftBadge", "Черновик"));
+      else if (config.ui.chatTimes || Object.hasOwn(running, row.id))
         b.append(
           el(
             "time",
@@ -740,8 +948,8 @@ async function chatMenu(row, anchor) {
   const id = row.id;
   async function change(op, args = {}) {
     list = (await api(op, { id, ...args })).history;
+    if (op === "delete") forgetDraft(id);
     if (op === "delete" && current === id) {
-      drafts.delete(id);
       current = null;
       newChat();
       return;
@@ -777,7 +985,7 @@ async function chatMenu(row, anchor) {
           .map(
             (m) =>
               "## " +
-              (m.role === "user" ? "Вы" : "Claude GPT") +
+              (m.role === "user" ? "Вы" : "OpenCodex") +
               "\n\n" +
               m.text,
           )
@@ -811,41 +1019,265 @@ $("title").onclick = () => {
   if (selected()) chatMenu(selected(), $("title"));
 };
 function search() {
-  dialog("Поиск по чатам", "", "", "");
-  async function find() {
-    const id = ++queryID,
-      q = $("entry").value.trim(),
-      keys = q ? (await api("find", { q })).ids : null;
-    if (id !== queryID) return;
-    const results = $("results");
+  const entry = $("entry"),
+    results = $("results");
+  const done = dialog("Поиск по чатам", "", "", "");
+  entry.placeholder = "Название, сообщение или путь проекта";
+  let delay,
+    active = 0;
+  function select(index) {
+    const rows = results.querySelectorAll("button");
+    if (!rows.length) return;
+    rows[active]?.classList.remove("chosen");
+    active = (index + rows.length) % rows.length;
+    rows[active].classList.add("chosen");
+    rows[active].scrollIntoView({ block: "nearest" });
+  }
+  entry.onkeydown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      results.querySelector(".chosen")?.click();
+    }
+    if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+      e.preventDefault();
+      select(active + (e.key === "ArrowDown" ? 1 : -1));
+    }
+  };
+  async function find(id) {
+    const q = entry.value.trim().replace(/\s+/g, " ");
+    const hits = q ? (await api("find", { q })).hits : null;
+    if (id !== queryID || !modal.open) return;
     results.replaceChildren();
-    for (const row of list)
-      if (!keys || keys.includes(row.id))
-        results.append(
-          button("chat", row.title, () => {
-            modal.close();
-            openChat(row.id);
-          }),
-        );
+    for (const row of list) {
+      if (hits && !Object.hasOwn(hits, row.id)) continue;
+      const hit = hits?.[row.id];
+      const b = button(
+        "chat",
+        "",
+        async () => {
+          modal.close();
+          await openChat(row.id);
+          if (current !== row.id || hit?.position == null) return;
+          const target = thread.children[hit.position];
+          if (!target) return;
+          target.scrollIntoView({ block: "center" });
+          target.classList.add("located");
+          setTimeout(() => target.classList.remove("located"), 2600);
+        },
+        "match",
+      );
+      const lines = el("span", "matchLines");
+      lines.append(el("strong", "cut", row.title));
+      const preview = hit?.snippet || row.folder;
+      if (preview) {
+        const detail = el("span", "excerpt");
+        const at = q ? preview.toLowerCase().indexOf(q.toLowerCase()) : -1;
+        if (at >= 0)
+          detail.append(
+            preview.slice(0, at),
+            el("mark", "", preview.slice(at, at + q.length)),
+            preview.slice(at + q.length),
+          );
+        else detail.textContent = preview;
+        lines.append(detail);
+      }
+      b.append(lines, el("time", "", age(row.updated)));
+      results.append(b);
+    }
     if (!results.childElementCount)
       results.append(
         el("p", "noHistory", q ? "Ничего не найдено" : "Пока нет чатов"),
       );
+    select(0);
   }
-  $("entry").oninput = find;
-  find();
+  entry.oninput = () => {
+    clearTimeout(delay);
+    const id = ++queryID;
+    results.replaceChildren();
+    delay = setTimeout(() => find(id), 120);
+  };
+  done.then(() => {
+    ++queryID;
+    clearTimeout(delay);
+    entry.onkeydown = null;
+  });
+  find(++queryID);
 }
 $("search").onclick = search;
-function saveDraft() {
-  if (box.value || imgs.length)
-    drafts.set(current || "new", { text: box.value, imgs });
-  else drafts.delete(current || "new");
+
+// A new conversation belongs to a folder, including the no-project workspace.
+// Existing chats use their own UUID. Never send draft text to the model on load.
+const draftKey = () => current || "@" + folder;
+let draftKeys = new Set(),
+  activeDraft = null;
+function draftStatus() {
+  const d = activeDraft,
+    status = $("draftStatus");
+  status.hidden =
+    !d || !(d.error || d.dirty || d.pending || d.rev || d.reading);
+  if (status.hidden) return;
+  status.classList.toggle("failed", !!d.error);
+  status.textContent = d.conflict
+    ? "Две версии · Сравнить"
+    : d.error
+      ? "Не сохранено · Повторить"
+      : d.reading
+        ? "Загрузка…"
+        : d.pending || d.dirty
+          ? "Сохранение…"
+          : "Черновик сохранён";
+  status.title =
+    d.error ||
+    "Хранится на этом компьютере. Очистите поле и вложения, чтобы удалить.";
 }
+function saveDraft(now = false) {
+  const d = activeDraft;
+  if (!d || d.reading || loading) return;
+  if (d.text !== box.value || d.images !== imgs) {
+    d.text = box.value;
+    d.images = imgs;
+    d.dirty = true;
+  }
+  if (!d.dirty) return;
+  clearTimeout(d.timer);
+  if (now) flushDraft(d);
+  else d.timer = setTimeout(() => flushDraft(d), 380);
+  draftStatus();
+}
+async function flushDraft(d) {
+  clearTimeout(d.timer);
+  if (d.pending) return d.pending;
+  if (!d.dirty || d.deleted || d.conflict) return;
+  d.dirty = false;
+  d.error = "";
+  const images = d.images;
+  const request = { id: d.id, rev: d.rev, text: d.text };
+  if (images !== d.savedImages) request.images = images;
+  d.pending = api("writeDraft", request)
+    .then(({ rev, conflict }) => {
+      if (d.deleted) return;
+      if (conflict) {
+        d.conflict = true;
+        throw Error("Другая версия в соседнем окне. Нажмите «Сравнить».");
+      }
+      d.rev = rev;
+      d.savedImages = images;
+      const changed = draftKeys.has(d.id) !== !!rev;
+      if (rev) draftKeys.add(d.id);
+      else draftKeys.delete(d.id);
+      if (changed) library();
+    })
+    .catch((e) => {
+      d.dirty = true;
+      d.error = e.message;
+      toast("Черновик не сохранён. " + d.error);
+    })
+    .finally(() => {
+      d.pending = null;
+      if (!d.error && d.dirty && !d.deleted && !d.sending) flushDraft(d);
+      draftStatus();
+    });
+  draftStatus();
+  return d.pending;
+}
+$("draftStatus").onclick = async () => {
+  const d = activeDraft;
+  if (!d || loading) return;
+  if (!d.conflict) {
+    if (d.error) flushDraft(d);
+    return;
+  }
+  const other = await api("draft", { id: d.id });
+  if (d !== activeDraft) return;
+  const preview = (x) =>
+    [
+      x.text.slice(0, 240) + (x.text.length > 240 ? "…" : ""),
+      x.images.length ? "Фото · " + x.images.length : "",
+    ]
+      .filter(Boolean)
+      .join("\n") || "Пусто";
+  const choice = dialog(
+    "Какую версию оставить?",
+    "В этом окне\n" + preview(d) + "\n\nНа диске\n" + preview(other),
+    "Сохранить мою",
+  );
+  $("back").textContent = "Загрузить с диска";
+  $("back").onclick = () => modal.close("disk");
+  const overwrite = await choice;
+  $("back").textContent = "Отмена";
+  $("back").onclick = () => modal.close();
+  if (d !== activeDraft || (!overwrite && modal.returnValue !== "disk")) return;
+  d.error = "";
+  d.conflict = false;
+  d.rev = other.rev;
+  d.savedImages = other.images;
+  if (overwrite) await flushDraft(d);
+  else {
+    Object.assign(d, other, { dirty: false });
+    if (d.rev) draftKeys.add(d.id);
+    else draftKeys.delete(d.id);
+    restoreDraft();
+    library();
+    box.focus();
+  }
+};
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) saveDraft(true);
+});
 function restoreDraft() {
-  const d = drafts.get(current || "new");
-  box.value = d?.text || "";
-  imgs = d?.imgs || [];
+  closeCommands();
+  const id = draftKey();
+  let d = drafts.get(id);
+  if (!d) {
+    const empty = [];
+    d = {
+      id,
+      text: "",
+      images: empty,
+      savedImages: empty,
+      rev: null,
+      reading: draftKeys.has(id),
+    };
+    drafts.set(id, d);
+    if (d.reading)
+      api("draft", { id })
+        .then((data) => {
+          if (d.deleted) return;
+          Object.assign(d, data, { reading: false, savedImages: data.images });
+          if (!d.rev) draftKeys.delete(id);
+          if (d === activeDraft) {
+            restoreDraft();
+            box.focus();
+            library();
+          }
+        })
+        .catch((e) => {
+          drafts.delete(id);
+          if (d === activeDraft)
+            toast(
+              "Не удалось загрузить черновик. Откройте чат ещё раз. " +
+                e.message,
+            );
+        });
+  }
+  activeDraft = d;
+  box.readOnly = !!d.reading;
+  $("attach").disabled = box.readOnly;
+  box.value = d.text;
+  imgs = d.images;
   attachments();
+  draftStatus();
+}
+function forgetDraft(id) {
+  const d = drafts.get(id);
+  if (d) {
+    clearTimeout(d.timer);
+    d.deleted = true;
+  }
+  if (d === activeDraft) activeDraft = null;
+  drafts.delete(id);
+  draftKeys.delete(id);
 }
 function view() {
   if (innerWidth <= 780) document.body.classList.add("minimal");
@@ -863,7 +1295,7 @@ function canLeave() {
 }
 function newChat(path = "") {
   if (!canLeave()) return;
-  saveDraft();
+  saveDraft(true);
   job = null;
   stamp++;
   current = null;
@@ -872,6 +1304,7 @@ function newChat(path = "") {
   model = config.model;
   effort = config.effort;
   customModel = customEffort = false;
+  goal = null;
   messages = [];
   restoreDraft();
   view();
@@ -882,13 +1315,15 @@ async function openChat(id) {
   const s = ++stamp;
   const r = await api("read", { id });
   if (s !== stamp || loading) return;
-  saveDraft();
+  saveDraft(true);
   current = id;
   const row = selected();
+  customModel = customEffort = false;
   folder = row.folder;
   model = row.model;
   effort = row.effort;
   updated = r.updated;
+  goal = r.goal;
   messages = r.body;
   restoreDraft();
   job = r.busy ? { id } : null;
@@ -932,13 +1367,15 @@ function picture(url) {
   return img;
 }
 function attachments() {
+  closeCommands();
   $("attachments").replaceChildren(
     ...imgs.map((url, i) => {
       const t = el("div", "thumb");
       t.append(
         picture(url),
         tool("x", "Убрать изображение", () => {
-          imgs.splice(i, 1);
+          if (loading) return;
+          imgs = imgs.filter((_, index) => index !== i);
           attachments();
         }),
       );
@@ -948,6 +1385,9 @@ function attachments() {
   resize();
 }
 async function attach(files) {
+  if (loading || box.readOnly) return;
+  if (imgs.length + files.length > 6)
+    return toast("До шести изображений за раз.");
   const s = stamp,
     added = [];
   for (const file of files) {
@@ -967,10 +1407,20 @@ async function attach(files) {
     });
     added.push(url);
   }
-  if (s !== stamp) return;
+  if (s !== stamp || loading || box.readOnly) return;
   if (imgs.length + added.length > 6)
     return toast("До шести изображений за раз.");
-  imgs.push(...added);
+  const next = [...imgs, ...added];
+  const bytes = next.reduce(
+    (n, url) =>
+      n +
+      ((url.length - url.indexOf(",") - 1) * 3) / 4 -
+      (url.endsWith("==") ? 2 : url.endsWith("=") ? 1 : 0),
+    0,
+  );
+  if (bytes > 12 * 1024 ** 2)
+    return toast("Общий размер изображений — до 12 МБ.");
+  imgs = next;
   attachments();
   box.focus();
 }
@@ -1016,10 +1466,21 @@ function message(m, phase = "") {
   }
   const by = el("div", "by"),
     logo = el("i", "logo");
-  logo.append(icon("logo"));
+  const avatar = el("img");
+  avatar.alt = "";
+  const sprite = phase
+    ? phase.includes("разрешение") || phase.includes("Вопрос")
+      ? "ask"
+      : "think"
+    : "done";
+  avatar.src =
+    config.ui.sprites && animated() && !m.error
+      ? "/art/" + sprite + ".gif"
+      : "/art/fox.png";
+  logo.append(avatar);
   by.append(
     logo,
-    el("strong", "", "Claude GPT"),
+    el("strong", "", "OpenCodex"),
     el(
       "span",
       "",
@@ -1038,10 +1499,13 @@ function message(m, phase = "") {
     const e = m.engine;
     const badge = button(
       null,
-      "Code Mode",
+      m.engine.mode === "only" ? "Code Mode" : "Гибридный",
       () =>
         pop(badge, [
-          heading("ClawGod · Только Code Mode"),
+          heading(
+            "ClawGod · " +
+              (m.engine.mode === "only" ? "Code Mode" : "Гибридный"),
+          ),
           el(
             "div",
             "engineInfo",
@@ -1119,7 +1583,17 @@ function message(m, phase = "") {
     if (info.length) a.append(el("small", "", info.join(" · ")));
     if (m.text) a.append(tool("copy", "Копировать ответ", () => copy(m.text)));
     a.append(
-      tool("new", "Вернуть запрос в поле ввода", () => {
+      tool("new", "Вернуть запрос в поле ввода", async () => {
+        if (box.readOnly) return;
+        if (
+          (box.value || imgs.length) &&
+          !(await dialog(
+            "Заменить черновик?",
+            "Текущий текст и вложения будут заменены предыдущим запросом.",
+            "Заменить",
+          ))
+        )
+          return;
         const src = messages[messages.indexOf(m) - 1];
         if (src?.role === "user") {
           box.value = src.text;
@@ -1243,6 +1717,7 @@ async function poll(turn) {
       } else thread.append(next);
       approval(r.prompt);
       if (r.done) {
+        goal = r.goal;
         delete running[turn.id];
         job = null;
         messages.push(r.msg);
@@ -1263,18 +1738,23 @@ async function poll(turn) {
   }
   if (job === turn) setTimeout(() => poll(turn), turn.fail ? 1800 : 220);
 }
-async function send() {
-  if (!config || loading) return;
+async function send(override) {
+  if (!config || loading || activeDraft?.reading) return;
+  closeCommands();
   if (job) {
     await api("stop", { id: job.id });
     return;
   }
-  const text = box.value.trim();
+  const injected = typeof override === "string";
+  const text = injected ? override : box.value.trim();
   if (!text && !imgs.length) return;
   if (
     !imgs.length &&
     [
       "/settings",
+      "/mcp",
+      "/system",
+      "/lens",
       "/login",
       "/new",
       "/focus",
@@ -1288,23 +1768,68 @@ async function send() {
     resize();
     if (text === "/plugins" || text === "/gpt-plugins")
       return settings("plugins");
+    if (text === "/mcp") return settings("mcp");
+    if (text === "/system") return settings("system");
+    if (text === "/lens") return settings("claw");
     if (text === "/new") return newChat();
     if (text === "/focus") return focusMode(!focused);
     if (text === "/bookmarks") return bookmarkMenu();
     if (text === "/projects") return $("project").click();
     return text === "/settings" ? settings() : login();
   }
+  let objective,
+    replace = false,
+    resumeGoal = false;
+  const goalMatch = text.match(/^\/(goal|create-goal)(?:\s+([\s\S]*))?$/);
+  if (goalMatch) {
+    const arg = (goalMatch[2] || "").trim();
+    if (!arg) {
+      box.value = "";
+      resize();
+      return goalMenu();
+    }
+    if (["pause", "clear", "copy"].includes(arg)) {
+      box.value = "";
+      resize();
+      if (!goal) return toast("Пока нет цели.");
+      return arg === "copy" ? copy(goal.objective) : goalAction(arg);
+    }
+    if (arg === "resume") {
+      if (!goal || !["paused", "waiting", "blocked"].includes(goal.status))
+        return toast("Нет цели для продолжения.");
+      resumeGoal = true;
+    } else {
+      objective = arg;
+      if (goal && goal.status !== "complete") {
+        replace = await dialog(
+          "Заменить текущую цель?",
+          goal.objective,
+          "Заменить",
+        );
+        if (!replace) return;
+      }
+    }
+  }
   if (!config.accounts.length) {
     toast("Сначала подключите аккаунт ChatGPT.");
     return login();
+  }
+  const sent = injected ? null : activeDraft;
+  if (sent) {
+    clearTimeout(sent.timer);
+    sent.sending = true;
   }
   loading = true;
   box.readOnly = true;
   $("attach").disabled = true;
   compose();
   try {
-    const user = { role: "user", text, images: [...imgs] };
+    const user = { role: "user", text, images: injected ? [] : [...imgs] };
+    if (sent?.pending) await sent.pending;
+    if (sent?.conflict)
+      throw Error("Сначала выберите версию черновика под полем ввода.");
     const r = await api("start", {
+      draftRev: sent?.rev,
       id: current,
       updated,
       folder,
@@ -1312,16 +1837,21 @@ async function send() {
       effort,
       text,
       images: user.images,
+      objective,
+      resumeGoal,
+      replace,
     });
-    drafts.delete(current || "new");
+    if (sent) forgetDraft(sent.id);
     current = r.id;
+    goal = r.goal;
     updated = r.updated;
     list = r.history;
     messages.push(user);
     stamp++;
-    box.value = "";
-    imgs = [];
-    attachments();
+    if (!injected) {
+      box.value = "";
+      restoreDraft();
+    }
     chat.classList.remove("empty");
     thread.append(message(user));
     running[current] = false;
@@ -1330,8 +1860,22 @@ async function send() {
     library();
     bottom();
     poll(job);
+  } catch (error) {
+    if (sent?.rev && !sent.deleted && !sent.conflict) {
+      const saved = await api("draft", { id: sent.id }).catch(() => null);
+      if (saved && saved.rev !== sent.rev) {
+        sent.conflict = sent.dirty = true;
+        sent.error = "Сохранённая версия изменилась в другом окне.";
+        draftStatus();
+      }
+    }
+    throw error;
   } finally {
     loading = false;
+    if (sent) {
+      sent.sending = false;
+      if (!sent.deleted) saveDraft();
+    }
     box.readOnly = false;
     $("attach").disabled = false;
     compose();
@@ -1340,6 +1884,36 @@ async function send() {
 }
 $("send").onclick = send;
 box.addEventListener("keydown", (e) => {
+  if (!palette.hidden && !e.isComposing) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeCommands();
+      return;
+    }
+    if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+      e.preventDefault();
+      selectCommand(commandIndex + (e.key === "ArrowDown" ? 1 : -1));
+      return;
+    }
+    if (e.key === "Tab" && !e.shiftKey) {
+      e.preventDefault();
+      box.value =
+        palette.children[commandIndex].querySelector("span").textContent;
+      closeCommands();
+      resize();
+      return;
+    }
+    if (
+      e.key === "Enter" &&
+      !e.shiftKey &&
+      (config.ui.submit !== "ctrlEnter" || e.ctrlKey)
+    ) {
+      e.preventDefault();
+      palette.children[commandIndex].click();
+      return;
+    }
+  }
   if (
     e.key === "Enter" &&
     !e.shiftKey &&
@@ -1348,6 +1922,11 @@ box.addEventListener("keydown", (e) => {
   ) {
     e.preventDefault();
     if (!job) send();
+    else if (box.value.trim() === "/goal pause" && goal) {
+      box.value = "";
+      resize();
+      goalAction("pause");
+    }
   }
 });
 document.addEventListener("keydown", (e) => {
@@ -1366,6 +1945,10 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape") {
+    if (job && goal?.status === "active" && menu.hidden) {
+      api("stop", { id: current });
+      return;
+    }
     if (menu.hidden && focused) focusMode(false);
     hide();
     if (innerWidth <= 780) document.body.classList.add("minimal");
@@ -1392,9 +1975,8 @@ window.addEventListener("beforeunload", (e) => {
   if (
     job ||
     Object.keys(running).length ||
-    box.value ||
-    imgs.length ||
-    [...drafts.entries()].some(([k]) => k !== (current || "new"))
+    loading ||
+    [...drafts.values()].some((d) => d.dirty || d.pending)
   ) {
     e.preventDefault();
     e.returnValue = true;
@@ -1408,10 +1990,20 @@ async function refresh() {
     JSON.stringify([p.paths, p.ui]) !==
     JSON.stringify([config.paths, config.ui]);
   const focusChanged = p.ui.viewMode !== config.ui.viewMode;
+  const modelChanged = p.model !== config.model,
+    effortChanged = p.effort !== config.effort;
+  if (modelChanged) {
+    model = p.model;
+    customModel = false;
+  }
+  if (effortChanged) {
+    effort = p.effort;
+    customEffort = false;
+  }
   Object.assign(config, p);
   account();
   applyTheme();
-  if (changed) {
+  if (changed || modelChanged || effortChanged) {
     if (focusChanged)
       focusMode(config.ui.viewMode === "focus" && addon("focus"));
     library();
@@ -1431,6 +2023,7 @@ async function refresh() {
 async function init() {
   config = await api("init");
   running = config.jobs;
+  draftKeys = new Set(config.drafts);
   list = config.history;
   applyTheme();
   account();
@@ -1443,7 +2036,6 @@ async function init() {
   if (config.accounts.some((a) => a[300] == null && a[10080] == null))
     setTimeout(refresh, 3800);
   setInterval(async () => {
-    if (!current && !list.length) return;
     const before = stamp,
       r = await api("jobs");
     if (before !== stamp || loading) return;
@@ -1469,16 +2061,27 @@ async function init() {
       list = r.history;
       await openChat(current);
     }
-    if (JSON.stringify(running) !== JSON.stringify(r.jobs)) {
+    if (
+      JSON.stringify(running) !== JSON.stringify(r.jobs) ||
+      JSON.stringify(list) !== JSON.stringify(r.history)
+    ) {
       running = r.jobs;
       list = r.history;
+      if (current && !selected() && !job) {
+        if (!box.value && !imgs.length) {
+          forgetDraft(current);
+          newChat();
+        }
+        toast("Чат удалён в другом окне.");
+      }
       library();
+      compose();
     }
   }, 1600);
   window.addEventListener("focus", () => refresh().catch(() => {}));
   setInterval(
     () =>
-      refresh().catch(() => toast("Чат отключён. Откройте Claude GPT заново.")),
+      refresh().catch(() => toast("Чат отключён. Откройте OpenCodex заново.")),
     4000,
   );
 }

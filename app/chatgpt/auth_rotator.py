@@ -1,23 +1,5 @@
 #!/usr/bin/env python3
-r"""Rotate LiteLLM's ChatGPT auth.json across any number of accounts.
-
-Each account keeps its own auth file under ``accounts/accountN.json``. The
-proxy reads ``auth.json`` on every request, so switching that path switches the
-account without restarting LiteLLM. On POSIX ``auth.json`` is an atomic
-symlink; on Windows, where symlinks need Developer Mode, it falls back to an
-NTFS hard link with the active account tracked in ``state.json``.
-
-The watcher reads LiteLLM's journal on systemd hosts and a log file elsewhere.
-On ``usage_limit_reached`` it marks the active account burned until the
-reported reset time and switches to the next unburned account in cyclic order.
-When every account is burned it logs the exhausted state and leaves the last
-active account in place; LiteLLM then returns the upstream 429.
-
-``--next`` forces a switch to the next account in accountN order. The Windows
-command ``claude-bat`` calls that path.
-
-Stdlib only. No LiteLLM import is needed.
-"""
+"""Manual local profile selection for OpenCodex. No background switching."""
 
 from __future__ import annotations
 
@@ -25,34 +7,22 @@ import argparse
 import json
 import os
 import re
-import select
 import shutil
-import signal
-import subprocess
 import sys
 import time
-from collections import deque
 from pathlib import Path
 
 BASE = Path.home() / ".config" / "litellm" / "chatgpt"
-CONF = BASE.parent
 AUTH = BASE / "auth.json"
 ACCOUNTS = BASE / "accounts"
 BACKUPS = ACCOUNTS / "backups"
 STATE_FILE = ACCOUNTS / "state.json"
 LOG_FILE = BASE / "auth_rotator.log"
-DEFAULT_PROXY_LOG = CONF / "litellm.log"
-DEFAULT_UNIT = "litellm"
 DEFAULT_ACCOUNT = "account1"
 
-CALL_RE = re.compile(
-    r"litellm_call_id=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
-)
 NUMBER_RE = re.compile(r"(\d+)$")
-ERROR_START = '{"error"'
 
 LINK_MODE = "auto"
-DUPLICATE_WINDOW = 60  # seconds to attribute a repeated limit to the account we left
 
 
 def now() -> float:
@@ -261,217 +231,11 @@ def force_next(state: dict, dry_run: bool = False) -> int:
     fallback = next_account(current, names)
     if fallback is None:
         return 1
-    burned = state.get("burned", {})
-    # Skip accounts still inside a known rate-limit window; the running
-    # rotator would move off a burned active account on its next tick.
-    target = _first_available(current, burned) or fallback
-    if target == current:
-        log(f"no other unburned account; staying on {current}")
-    elif burned.get(target, 0) > now():
-        log(f"all accounts are burned; forcing {target} anyway")
-    else:
-        log(f"forced switch {current or '?'} -> {target}")
+    target = fallback
     if not switch_to(target, state, dry_run=dry_run):
         return 1
     print(target)
     return 0
-
-
-def parse_line(line: str) -> tuple[str | None, int] | None:
-    call_id = None
-    match = CALL_RE.search(line)
-    if match:
-        call_id = match.group(1)
-    start = line.find(ERROR_START)
-    if start < 0:
-        return None
-    try:
-        obj, _ = json.JSONDecoder().raw_decode(line[start:])
-    except ValueError:
-        return None
-    if not isinstance(obj, dict):
-        return None
-    error = obj.get("error")
-    if not isinstance(error, dict) or error.get("type") != "usage_limit_reached":
-        return None
-    resets_at = error.get("resets_at")
-    if not isinstance(resets_at, (int, float)):
-        resets_in = error.get("resets_in_seconds")
-        if not isinstance(resets_in, (int, float)):
-            return None
-        resets_at = now() + float(resets_in)
-    return call_id, int(resets_at)
-
-
-def _first_available(start: str, burned: dict) -> str | None:
-    names = accounts()
-    if not names:
-        return None
-    order: list[str] = []
-    cursor = start
-    for _ in range(len(names)):
-        cursor = next_account(cursor, names) or start
-        order.append(cursor)
-    for name in order:
-        if burned.get(name, 0) <= now():
-            return name
-    return None
-
-
-def handle(
-    call_id: str | None,
-    resets_at: int,
-    state: dict,
-    seen: deque[str],
-    dry_run: bool = False,
-) -> None:
-    if call_id and call_id in seen:
-        return
-    if call_id:
-        seen.append(call_id)
-    active = current_account(state, dry_run)
-    if active not in accounts():
-        active = primary_account()
-    burned = state.setdefault("burned", {})
-    # A delayed error from the account we just left carries the same reset
-    # epoch. Ignore it so it cannot mark the new active account as burned.
-    # Only the account we actually switched from counts, and only briefly:
-    # a genuine limit on the new account may share the same reset second.
-    previous = state.get("switched_from")
-    switched_at = float(state.get("switched_at") or 0)
-    if (
-        previous
-        and previous != active
-        and burned.get(previous) == resets_at
-        and now() - switched_at <= DUPLICATE_WINDOW
-    ):
-        log(f"ignore duplicate resets_at={resets_at} from {previous} (active={active})")
-        return
-    if burned.get(active) == resets_at:
-        return
-    burned[active] = resets_at
-    state["active"] = active
-    reset_text = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(resets_at))
-    log(f"usage limit on {active}; resets {reset_text} (epoch {resets_at})")
-    target = _first_available(active, burned)
-    if target:
-        switch_to(target, state, dry_run=dry_run)
-    else:
-        log("all accounts exhausted; keeping the active account until reset")
-    save_state(state)
-
-
-def tick(state: dict, dry_run: bool = False) -> None:
-    active = current_account(state, dry_run)
-    burned = state.setdefault("burned", {})
-    changed = False
-    for account, until in list(burned.items()):
-        if until <= now():
-            del burned[account]
-            changed = True
-    if active not in accounts():
-        target = _first_available(active, burned)
-        if target and switch_to(target, state, dry_run=dry_run):
-            changed = True
-    elif burned.get(active, 0) > now():
-        target = _first_available(active, burned)
-        if target and switch_to(target, state, dry_run=dry_run):
-            changed = True
-    if changed:
-        save_state(state)
-
-
-def _journal_lines(unit: str):
-    process = subprocess.Popen(
-        ["/usr/bin/journalctl", "--user", "-u", unit, "-f", "-n", "0", "-o", "cat"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        bufsize=1,
-    )
-    try:
-        while True:
-            try:
-                ready, _, _ = select.select([process.stdout], [], [], 5.0)
-            except (OSError, ValueError):
-                ready = []
-            if not ready:
-                yield None
-                continue
-            line = process.stdout.readline()
-            if not line:
-                if process.poll() is not None:
-                    return
-                continue
-            yield line
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-
-
-def follow_journal(state: dict, seen: deque[str], dry_run: bool, unit: str) -> None:
-    while True:
-        log(f"watching journal for {unit}")
-        try:
-            for line in _journal_lines(unit):
-                reload_state(state)
-                if line is not None:
-                    parsed = parse_line(line)
-                    if parsed is not None:
-                        handle(parsed[0], parsed[1], state, seen, dry_run=dry_run)
-                tick(state, dry_run=dry_run)
-        except KeyboardInterrupt:
-            raise
-        except Exception as exc:  # journalctl exited or was replaced
-            log(f"journal watcher failed: {exc}")
-        time.sleep(2)
-
-
-def follow_file(state: dict, seen: deque[str], dry_run: bool, path: Path) -> None:
-    log(f"watching log file {path}")
-    position: int | None = None
-    while True:
-        reload_state(state)
-        try:
-            size = path.stat().st_size
-            if position is None:
-                position = size
-            elif size < position:
-                position = 0
-            # Binary reads keep byte offsets valid. Windows PowerShell 5.1
-            # writes Tee-Object output as UTF-16; this log is ASCII JSON, so
-            # dropping the interleaved NULs recovers the text under either endianness.
-            with open(path, "rb") as stream:
-                stream.seek(position)
-                while True:
-                    raw = stream.readline()
-                    if not raw:
-                        break
-                    if not raw.endswith(b"\n"):
-                        break  # wait for the rest of the line
-                    position = stream.tell()
-                    line = raw.replace(b"\x00", b"").decode("utf-8", "replace")
-                    parsed = parse_line(line)
-                    if parsed is not None:
-                        handle(parsed[0], parsed[1], state, seen, dry_run=dry_run)
-        except OSError:
-            pass
-        tick(state, dry_run=dry_run)
-        time.sleep(1)
-
-
-def choose_source(requested: str) -> str:
-    if requested in ("journal", "file"):
-        return requested
-    if os.name == "nt":
-        return "file"
-    if Path("/usr/bin/journalctl").exists():
-        return "journal"
-    return "file"
 
 
 def main() -> int:
@@ -497,59 +261,16 @@ def main() -> int:
         default="auto",
         help="auth.json link type; auto is symlink then hardlink fallback",
     )
-    parser.add_argument(
-        "--source",
-        choices=("auto", "journal", "file"),
-        default="auto",
-        help="where to read LiteLLM errors from",
-    )
-    parser.add_argument("--log-file", type=Path, default=DEFAULT_PROXY_LOG)
-    parser.add_argument("--journal-unit", default=DEFAULT_UNIT)
-    parser.add_argument(
-        "--test-line",
-        action="append",
-        default=[],
-        metavar="LINE",
-        help="process a synthetic journal line and exit (repeatable)",
-    )
     args = parser.parse_args()
     LINK_MODE = args.link_mode
 
     state = load_state()
-    seen: deque[str] = deque(maxlen=256)
     if args.init:
         return initialize(state, dry_run=args.dry_run)
     if args.next:
         return force_next(state, dry_run=args.dry_run)
-    if args.test_line:
-        for line in args.test_line:
-            parsed = parse_line(line)
-            if parsed is None:
-                print("not a usage_limit line", file=sys.stderr)
-                continue
-            handle(parsed[0], parsed[1], state, seen, dry_run=args.dry_run)
-        tick(state, dry_run=args.dry_run)
-        print(json.dumps(state, indent=2, sort_keys=True))
-        return 0
-
-    def stop(*_args: object) -> None:
-        raise KeyboardInterrupt
-
-    if hasattr(signal, "SIGTERM"):
-        signal.signal(signal.SIGTERM, stop)
-    source = choose_source(args.source)
-    log(
-        f"starting rotator; source={source}; link_mode={LINK_MODE}; accounts={accounts()}"
-    )
-    try:
-        if source == "journal":
-            follow_journal(state, seen, args.dry_run, args.journal_unit)
-        else:
-            follow_file(state, seen, args.dry_run, args.log_file)
-    except KeyboardInterrupt:
-        log("stopped")
-    return 0
+    parser.error("Choose --init or --next")
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

@@ -3,24 +3,8 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $build=Join-Path $root 'build'
 New-Item -ItemType Directory -Force $build | Out-Null
-Add-Type -AssemblyName System.Drawing
-$icon=Join-Path $build 'ClaudeGPT.ico'
-$bitmap=[Drawing.Bitmap]::new(64,64)
-$g=[Drawing.Graphics]::FromImage($bitmap)
-$g.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias
-$bg=[Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml('#103F33'))
-$pen=[Drawing.Pen]::new([Drawing.ColorTranslator]::FromHtml('#B1F2C7'),5.5)
-$pen.StartCap=$pen.EndCap=[Drawing.Drawing2D.LineCap]::Round
-foreach($x in 2,36){foreach($y in 2,36){$g.FillEllipse($bg,$x,$y,26,26)}}
-$g.FillRectangle($bg,15,2,34,60)
-$g.FillRectangle($bg,2,15,60,34)
-$g.DrawLine($pen,16,21,28,32)
-$g.DrawLine($pen,28,32,16,43)
-$g.DrawLine($pen,35,43,48,43)
-$g.Dispose()
-$icoObject=[Drawing.Icon]::FromHandle($bitmap.GetHicon())
-$stream=[IO.File]::Create($icon)
-try { $icoObject.Save($stream) } finally { $stream.Dispose();$icoObject.Dispose();$pen.Dispose();$bg.Dispose();$bitmap.Dispose() }
+$icon=Join-Path $root 'app/chat/art/fox.ico'
+$fox=Join-Path $root 'app/chat/art/fox.png'
 $fx=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type -AssemblyName System.IO.Compression
@@ -40,6 +24,9 @@ try {
       'app/gpt-commands/.claude/skills/gpt-plugins/SKILL.md',
       'app/gpt-commands/.claude/skills/settings/SKILL.md','bin/claude-gpt-settings.cmd',
       'app/panel.py','app/panel_fields.py','app/panel/index.html','app/panel/panel.css','app/panel/panel.js',
+      'bin/opencodex.cmd','bin/opencodex-cli.cmd','app/features.py','app/engine/pi.mjs','app/engine/goal.mjs','app/engine/cwd.mjs',
+      'app/chat/art/fox.ico','app/chat/art/fox.png','app/chat/art/aurora.webm','app/chat/art/orbit.webm',
+      'app/chat/art/think.gif','app/chat/art/ask.gif','app/chat/art/done.gif',
       'app/engine.py','app/engine/package.json','app/engine/package-lock.json','app/engine/bridge.mjs','app/engine/extension.mjs','app/engine/example.mjs',
       'app/chat.py','app/chat/index.html','app/chat/chat.css','app/chat/chat.js','bin/claude-gpt-chat.cmd',
       'app/gpt_cache_optimizer.py','app/gpt_status.py','app/login_hook.py','app/proxy_runner.py',
@@ -55,18 +42,23 @@ try {
         } finally { $sink.Dispose() }
     }
 } finally {$archive.Dispose()}
-$name=if($Preview){'Preview.exe'}else{'ClaudeGPT-Setup.exe'}
+$name=if($Preview){'Preview.exe'}else{'OpenCodex-Setup.exe'}
 [string[]]$flags=if($Preview){@('/target:exe','/define:PREVIEW')}else{@('/target:winexe')}
 $out=Join-Path $build $name
 $refs=@('System.Xaml.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll','Microsoft.CSharp.dll',
         'WPF\PresentationFramework.dll','WPF\WindowsBase.dll','WPF\PresentationCore.dll') | ForEach-Object { "/reference:$fx\$_" }
 Push-Location $PSScriptRoot
 try {
-    & "$fx\csc.exe" /nologo /codepage:65001 /optimize+ /platform:x64 @flags @refs "/out:$out" "/resource:$zip,Payload.zip" "/win32icon:$icon" "/resource:$icon,ClaudeGPT.ico" /resource:Wizard.xaml,Wizard.xaml /win32manifest:manifest.xml Setup.cs Engine.cs Preview.cs
+    & "$fx\csc.exe" /nologo /codepage:65001 /optimize+ /platform:x64 @flags @refs "/out:$out" "/resource:$zip,Payload.zip" "/win32icon:$icon" "/resource:$icon,ClaudeGPT.ico" "/resource:$fox,fox.png" /resource:Wizard.xaml,Wizard.xaml /win32manifest:manifest.xml Setup.cs Engine.cs Preview.cs
     if($LASTEXITCODE -ne 0){throw 'Compilation failed'}
 } finally {Pop-Location}
 if($Preview){
     & $out $build
     if($LASTEXITCODE -ne 0){throw 'Preview failed'}
+}
+if(-not $Preview){
+    Copy-Item -LiteralPath $out -Destination (Join-Path $build 'ClaudeGPT-Setup.exe') -Force
+    $sum=(Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()
+    @("$sum  OpenCodex-Setup.exe","$sum  ClaudeGPT-Setup.exe") | Set-Content -LiteralPath (Join-Path $build 'SHA256SUMS.txt') -Encoding Ascii
 }
 Get-FileHash $out | Format-Table Hash

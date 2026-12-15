@@ -3,18 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Claude GPT • Чат</title>
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23143f36'/%3E%3Cpath d='M8 10l6 6-6 6m9 0h8' stroke='%23b6f8cd' stroke-width='3' fill='none'/%3E%3C/svg%3E"
-    />
+    <title>OpenCodex • Чат</title>
+    <link rel="icon" href="/art/fox.png" />
     <link rel="stylesheet" href="/chat.css" />
     <script defer src="/chat.js"></script>
   </head>
   <body>
     <aside>
       <div class="brand">
-        <i class="logo" data-icon="logo"></i>Claude GPT<span></span
+        <img class="brandFox" src="/art/fox.png" alt="" />OpenCodex<span></span
         ><button
           id="collapse"
           title="Скрыть панель · Ctrl+B"
@@ -59,6 +56,11 @@
         <button id="project" title="Папка текущего чата" data-icon="folder">
           <span>Выбрать проект</span><i data-icon="down"></i>
         </button>
+        <button
+          id="goalButton"
+          title="Цель агента · /goal"
+          data-icon="target"
+        ></button>
         <button id="bookmarks" title="Закладки" data-icon="bookmark"></button>
         <button id="focusMode" title="Режим фокуса" data-icon="focus"></button>
         <button id="theme" title="Изменить тему" data-icon="moon"></button>
@@ -67,16 +69,33 @@
         <div id="messages"><div id="thread"></div></div>
         <div id="dock">
           <div id="welcome">
-            <svg id="mark" viewBox="-58 -48 116 96" aria-hidden="true"></svg>
-            <h1>Что сделаем сегодня?</h1>
+            <div class="heroArt" id="mark">
+              <video
+                muted
+                loop
+                playsinline
+                id="aurora"
+                aria-hidden="true"
+              ></video>
+              <img class="heroFox" src="/art/fox.png" alt="" />
+            </div>
+            <h1>Что создадим сегодня?</h1>
           </div>
+          <div id="goalBar" hidden></div>
           <div id="approval" hidden></div>
           <div id="composer">
+            <div
+              id="commands"
+              role="listbox"
+              aria-label="Команды чата"
+              hidden
+            ></div>
             <div id="attachments"></div>
             <textarea
               id="input"
               rows="2"
-              placeholder="Напишите задачу или задайте вопрос…"
+              placeholder="Напишите задачу или введите / для выбора команды"
+              aria-controls="commands"
               aria-label="Сообщение"
               maxlength="80000"
             ></textarea>
@@ -112,6 +131,7 @@
               ></button>
             </div>
           </div>
+          <button id="draftStatus" type="button" hidden></button>
           <div id="suggestions"></div>
           <div id="hint">
             Enter — отправить <span>·</span> Shift+Enter — новая строка
@@ -151,7 +171,7 @@
     </dialog>
     <dialog id="preferences">
       <button id="returnChat">← Вернуться к агенту</button
-      ><iframe id="panelFrame" title="Настройки Claude GPT"></iframe>
+      ><iframe id="panelFrame" title="Настройки OpenCodex"></iframe>
     </dialog>
   </body>
 </html>
